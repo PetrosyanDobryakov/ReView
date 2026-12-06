@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+## 0.17.51
+
+### Snap to everything, resize snaps, page names survive compact
+
+- Alignment guides and single-select align now use every visible shape as
+  an anchor — text, stickies, ink included. A photo centers to a caption
+  as well as to another photo; other objects center to text in return.
+- Resize magnetizes too: dragging a side/corner handle snaps the free
+  edge(s) to neighbours (Alt/Shift bypasses, like moves). Anchored edges
+  never shift.
+- Page display names no longer vanish: auto-compact now copies the synced
+  name map into the rebuilt doc, so renames survive solo homework sessions
+  and late joiners see them.
+
 ## 0.17.50
 
 ### Rotate-knob fireworks work again

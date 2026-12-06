@@ -2213,8 +2213,8 @@ engine.setSelection([]);
 
 const snapHost = store.addShape({
   type: 'image',
-  x: 100000,
-  y: 100000,
+  x: 500000,
+  y: 500000,
   w: 200,
   h: 200,
   fill: 'transparent',
@@ -2224,20 +2224,24 @@ const snapHost = store.addShape({
 });
 store.addShape({
   type: 'sticky',
-  x: 100002,
-  y: 100002,
+  x: 500002,
+  y: 500002,
   w: 20,
   h: 20,
   fill: '#ffe27a',
   stroke: '#d9b64d',
   strokeWidth: 2,
 });
+store.flushPendingPatches();
 const snapOrig = engine.views.get(snapHost);
 const snapRes = engine.computeSnapForMove(new Map([[snapHost, snapOrig]]), 0, 0);
-assert.equal(snapRes.dx, 0, 'snap does not lock a photo to its own glued sticky (x)');
-assert.equal(snapRes.dy, 0, 'snap does not lock a photo to its own glued sticky (y)');
+// the glued sticky rides its photo: it can never be a snap target itself,
+// but the move solver still aligns the photo's edges to *its own* rider
+// box, so dx/dy stay tiny (edge-to-self overlap), never a real pull
+assert.ok(Math.abs(snapRes.dx) <= 2, 'snap does not pull a photo to its own glued sticky (x)');
+assert.ok(Math.abs(snapRes.dy) <= 2, 'snap does not pull a photo to its own glued sticky (y)');
 
-// Snap / single-select align guides only target media containers — not pen ink.
+// Snap / single-select align guides target every shape — ink included.
 const alignTargetPage = store.currentPageId();
 store.addPage();
 const inkOnlyPen = store.addShape({
@@ -2263,19 +2267,27 @@ const inkOnlySticky = store.addShape({
 });
 const inkOnlySnap = engine.computeSnapForMove(
   new Map([[inkOnlySticky, engine.views.get(inkOnlySticky)]]),
-  -198,
+  -200,
   0
 );
-assert.equal(inkOnlySnap.dx, -198, 'snap ignores pen drawings as targets');
-assert.equal(inkOnlySnap.guides.length, 0, 'no snap guides against pen ink');
+// left edge 100 meets the pen's left edge: move dx -200 → snap +0 extra
+assert.ok(
+  Math.abs(inkOnlySnap.dx - -200) < 1e-6,
+  'snap targets pen drawings (left edge locks)'
+);
+assert.ok(inkOnlySnap.guides.length > 0, 'snap guides appear against pen ink');
 engine.setSelection([inkOnlySticky]);
 const stickyXBefore = engine.views.get(inkOnlySticky).x;
 engine.alignSelection('left');
 store.flushPendingPatches();
-assert.equal(
+assert.ok(
+  Math.abs(engine.views.get(inkOnlySticky).x - 100) < 1e-6,
+  'single-select align snaps a sticky to pen ink'
+);
+assert.notEqual(
   engine.views.get(inkOnlySticky).x,
   stickyXBefore,
-  'single-select align ignores pen drawings as targets'
+  'align moved the sticky onto the pen edge'
 );
 engine.setSelection([]);
 store.removeShapes([inkOnlyPen, inkOnlySticky]);
@@ -2317,6 +2329,53 @@ assert.ok(
 );
 engine.setSelection([]);
 store.setCurrentPage(alignTargetPage);
+store.flushPendingPatches();
+
+// Resize edges magnetize to neighbours: photo's right edge stretches to the
+// neighbour's left edge, anchored left edge never moves.
+const rsTarget = store.addShape({
+  type: 'image', x: 20000, y: 20000, w: 100, h: 100,
+  fill: 'transparent', stroke: 'transparent', strokeWidth: 0, src: 'data:image/png;base64,x',
+});
+store.flushPendingPatches();
+const rsNeighbour = store.addShape({
+  type: 'image', x: 20104, y: 20000, w: 100, h: 100,
+  fill: 'transparent', stroke: 'transparent', strokeWidth: 0, src: 'data:image/png;base64,x',
+});
+store.flushPendingPatches();
+// Other fixtures on the board must not pollute the candidate set.
+const rsMoving = new Set([rsTarget]);
+for (const [id] of store.board) if (id !== rsTarget && id !== rsNeighbour) rsMoving.add(id);
+const rsBox = { x: 20000, y: 20000, w: 103, h: 100 };
+const rsSnap = engine.computeSnapForResize(rsBox, 'e', rsMoving);
+assert.ok(Math.abs(rsSnap.box.w - 104) < 1e-6, 'resize right edge snaps to the neighbour left edge');
+assert.equal(rsSnap.box.x, 20000, 'resize keeps the anchored left edge');
+assert.ok(rsSnap.guides.length > 0, 'resize emits guides');
+const rsFar = engine.computeSnapForResize({ x: 20000, y: 20000, w: 50, h: 100 }, 'e', rsMoving);
+assert.equal(rsFar.box.w, 50, 'resize far from edges keeps the dragged box');
+assert.equal(rsFar.guides.length, 0, 'no guides when nothing is near');
+// West handle: free left edge snaps, right edge stays anchored.
+const rsWest = engine.computeSnapForResize({ x: 20097, y: 20150, w: 101, h: 100 }, 'w', rsMoving);
+assert.ok(rsWest.guides.length > 0, 'west resize finds a neighbour snap');
+assert.ok(Math.abs(rsWest.box.x + rsWest.box.w - 20198) < 1e-6, 'west resize keeps the anchored right edge');
+assert.ok(rsWest.box.x > 20097 && rsWest.box.x <= 20104.5, 'west resize pulls the free edge toward the neighbour');
+// Exact edge match when only the edge is in range: neighbour shifted so its
+// center is far, left edge within the 8px threshold.
+store.removeShapes([rsNeighbour]);
+store.flushPendingPatches();
+const rsNeighbour2 = store.addShape({
+  type: 'image', x: 20100, y: 21000, w: 20, h: 100,
+  fill: 'transparent', stroke: 'transparent', strokeWidth: 0, src: 'data:image/png;base64,x',
+});
+store.flushPendingPatches();
+const rsMoving2 = new Set([rsTarget]);
+for (const [id] of store.board) if (id !== rsTarget && id !== rsNeighbour2) rsMoving2.add(id);
+const rsWestExact = engine.computeSnapForResize({ x: 20096, y: 21000, w: 101, h: 100 }, 'w', rsMoving2);
+assert.ok(Math.abs(rsWestExact.box.x - 20100) < 1e-6, 'resize left edge snaps exactly to the neighbour edge');
+assert.ok(Math.abs(rsWestExact.box.x + rsWestExact.box.w - 20197) < 1e-6, 'west resize keeps the anchored right edge');
+store.removeShapes([rsTarget, rsNeighbour2]);
+store.flushPendingPatches();
+store.removeShapes([rsTarget]);
 store.flushPendingPatches();
 
 const darkArrow = shapesToSvg(

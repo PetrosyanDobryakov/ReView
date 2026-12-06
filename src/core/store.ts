@@ -1497,7 +1497,9 @@ export async function compactBoard(): Promise<{ before: number; after: number; d
     const cMeta = compact.getMap('meta');
     const cOrder = compact.getArray<string>('order');
     const cPages = compact.getArray<string>('pages');
+    const cPageNames = compact.getMap<string>('pageNames');
     for (const [k, v] of meta.entries()) cMeta.set(k, v);
+    for (const [k, v] of pageNames.entries()) cPageNames.set(k, v);
     for (const [key, m] of board.entries()) {
       const nm = new Y.Map<unknown>();
       const dropInline = inlineMediaHeld(m as Y.Map<unknown>, held);
@@ -1562,6 +1564,7 @@ export async function compactBoard(): Promise<{ before: number; after: number; d
     meta = cMeta;
     order = cOrder;
     pages = cPages;
+    pageNames = cPageNames;
     pagesObserved = false;
     undoManager = new Y.UndoManager([board, order, pages], {
       trackedOrigins: new Set([LOCAL_ORIGIN]),

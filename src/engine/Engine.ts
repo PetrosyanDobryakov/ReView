@@ -106,7 +106,7 @@ import {
 import {
   computeSnap,
   groupBox,
-  isAlignSnapTarget,
+  snapEdges,
   visualBox,
   type AlignGuide,
   type AlignKind,
@@ -1938,7 +1938,7 @@ export class Engine {
       for (const id of this.grid.query(probe)) {
         if (originals.has(id)) continue;
         const v = this.views.get(id);
-        if (!v || !isAlignSnapTarget(v.type)) continue;
+        if (!v) continue;
         out.push(visualBox(v));
       }
       return out;
@@ -1946,6 +1946,132 @@ export class Engine {
     const res = computeSnap(movedBox, otherBoxes, threshold);
     // res.dx is delta to add to movedBox to snap, so final dx = dx + res.dx
     return { dx: dx + res.dx, dy: dy + res.dy, guides: res.guides };
+  }
+
+  /**
+   * Snap a single-shape resize: the free edges (the ones `handle` drags)
+   * magnetize to neighbours while the anchored edges stay put. Shift or Alt
+   * bypasses, like the move path. Returns the snapped box (or null to keep
+   * the caller's box) plus guides.
+   */
+  computeSnapForResize(
+    resized: ShapeBox,
+    handle: string,
+    movingIds: Set<string>,
+    others?: ShapeBox[]
+  ): { box: ShapeBox; guides: AlignGuide[] } {
+    const threshold = 8 / this.camera.zoom;
+    const otherBoxes = others ?? (() => {
+      const out: ShapeBox[] = [];
+      for (const [id, v] of this.views) {
+        if (movingIds.has(id)) continue;
+        out.push(visualBox(v));
+      }
+      return out;
+    })();
+    const res = computeSnap(resized, otherBoxes, threshold);
+    if (!res.guides.length) return { box: resized, guides: [] };
+    // Only the dragged edges may move: snap each free edge to the snapped
+    // position the move solver found, keep anchored edges exactly.
+    const movesE = handle.includes('e');
+    const movesW = handle.includes('w');
+    const movesS = handle.includes('s');
+    const movesN = handle.includes('n');
+    // A snapped guide means the solver aligned *some* x/y edge; apply it
+    // only if it moves a dragged edge (anchored edges never shift).
+    // Edge indices: 0 = min, 1 = center, 2 = max. West/east drags never
+    // align the anchored opposite edge: the candidate set is restricted to
+    // the dragged edge plus the center (which slides the whole side).
+    const wantX: number[] = [
+      ...(movesW ? [0] : []),
+      ...(movesE ? [2] : []),
+      ...((movesW || movesE) && !(movesW && movesE) ? [1] : []),
+    ];
+    const wantY: number[] = [
+      ...(movesN ? [0] : []),
+      ...(movesS ? [2] : []),
+      ...((movesN || movesS) && !(movesN && movesS) ? [1] : []),
+    ];
+    const xTargets: number[] = [];
+    const yTargets: number[] = [];
+    for (const o of otherBoxes) {
+      xTargets.push(o.x, o.x + o.w / 2, o.x + o.w);
+      yTargets.push(o.y, o.y + o.h / 2, o.y + o.h);
+    }
+    const mx: [number, number, number] = [resized.x, resized.x + resized.w / 2, resized.x + resized.w];
+    const my: [number, number, number] = [resized.y, resized.y + resized.h / 2, resized.y + resized.h];
+    const snapX = wantX.length ? snapEdges(mx, xTargets, threshold, wantX) : null;
+    const snapY = wantY.length ? snapEdges(my, yTargets, threshold, wantY) : null;
+    if (!snapX && !snapY) return { box: resized, guides: [] };
+    void res;
+    let nx = resized.x, ny = resized.y, nw = resized.w, nh = resized.h;
+    let vGuide: AlignGuide | null = null;
+    let hGuide: AlignGuide | null = null;
+    if (snapX) {
+      const g: AlignGuide = {
+        orientation: 'v',
+        pos: snapX.pos,
+        a0: Math.min(resized.y, Infinity),
+        a1: 0,
+        b0: 0,
+        b1: 0,
+      };
+      // Span: dragged box + the target it aligned to.
+      let t0 = Infinity, t1 = -Infinity;
+      for (const o of otherBoxes) {
+        if (Math.abs(o.x - snapX.pos) < 1e-9 || Math.abs(o.x + o.w / 2 - snapX.pos) < 1e-9 || Math.abs(o.x + o.w - snapX.pos) < 1e-9) {
+          t0 = Math.min(t0, o.y);
+          t1 = Math.max(t1, o.y + o.h);
+        }
+      }
+      g.a0 = Math.min(resized.y, t0);
+      g.a1 = Math.max(resized.y + resized.h, t1);
+      g.b0 = t0;
+      g.b1 = t1;
+      // Apply to the dragged edge; center snaps slide the whole side.
+      const i = mx[0]! + snapX.delta === snapX.pos ? 0 : mx[2]! + snapX.delta === snapX.pos ? 2 : 1;
+      if (i === 2 && movesE) { nw = snapX.pos - nx; vGuide = g; }
+      else if (i === 0 && movesW) { nw = nx + nw - snapX.pos; nx = snapX.pos; vGuide = g; }
+      else if (i === 1 && (movesE || movesW) && !(movesE && movesW)) {
+        // Center: shift the free side by the delta (whole side slides).
+        if (movesE && !movesW) { nw = nw + snapX.delta; vGuide = g; }
+        else if (movesW && !movesE) { nw = nw - snapX.delta; nx = nx + snapX.delta; vGuide = g; }
+      }
+    }
+    if (snapY) {
+      const g: AlignGuide = {
+        orientation: 'h',
+        pos: snapY.pos,
+        a0: Math.min(resized.x, Infinity),
+        a1: 0,
+        b0: 0,
+        b1: 0,
+      };
+      let t0 = Infinity, t1 = -Infinity;
+      for (const o of otherBoxes) {
+        if (Math.abs(o.y - snapY.pos) < 1e-9 || Math.abs(o.y + o.h / 2 - snapY.pos) < 1e-9 || Math.abs(o.y + o.h - snapY.pos) < 1e-9) {
+          t0 = Math.min(t0, o.x);
+          t1 = Math.max(t1, o.x + o.w);
+        }
+      }
+      g.a0 = Math.min(resized.x, t0);
+      g.a1 = Math.max(resized.x + resized.w, t1);
+      g.b0 = t0;
+      g.b1 = t1;
+      const j = my[0]! + snapY.delta === snapY.pos ? 0 : my[2]! + snapY.delta === snapY.pos ? 2 : 1;
+      if (j === 2 && movesS) { nh = snapY.pos - ny; hGuide = g; }
+      else if (j === 0 && movesN) { nh = ny + nh - snapY.pos; ny = snapY.pos; hGuide = g; }
+      else if (j === 1 && (movesS || movesN) && !(movesS && movesN)) {
+        if (movesS && !movesN) { nh = nh + snapY.delta; hGuide = g; }
+        else if (movesN && !movesS) { nh = nh - snapY.delta; ny = ny + snapY.delta; hGuide = g; }
+      }
+    }
+    if (!vGuide && !hGuide) return { box: resized, guides: [] };
+    const guides: AlignGuide[] = [];
+    if (vGuide && nw > 0) guides.push(vGuide);
+    if (hGuide && nh > 0) guides.push(hGuide);
+    if (!guides.length) return { box: resized, guides: [] };
+    return { box: { x: nx, y: ny, w: nw, h: nh }, guides };
   }
 
   /**
@@ -1964,7 +2090,7 @@ export class Engine {
       : new Set<string>();
     const out: ShapeBox[] = [];
     for (const [id, v] of this.views) {
-      if (originals.has(id) || riderSkip.has(id) || !isAlignSnapTarget(v.type)) continue;
+      if (originals.has(id) || riderSkip.has(id)) continue;
       out.push(visualBox(v));
     }
     return out;
@@ -1982,15 +2108,12 @@ export class Engine {
     if (!unlocked.length) return;
     const lockedIds = new Set(selected.filter((v) => v.locked).map((v) => v.id));
     // Multi-select aligns within the selection (locked members stay put as anchors).
-    // Single unlocked shape aligns only to media containers (not ink / drawings).
+    // Single unlocked shape aligns to any other shape (photo, drawing, text...).
     const others =
       selected.length >= 2
         ? []
         : [...this.views.values()].filter(
-            (v) =>
-              !this.selection.has(v.id) &&
-              store.isOnActivePage(v.id) &&
-              isAlignSnapTarget(v.type)
+            (v) => !this.selection.has(v.id) && store.isOnActivePage(v.id)
           );
     let patches: Array<[string, Partial<ShapeView>]> = [];
     if (kind === 'centerH' || kind === 'centerV' || kind === 'left' || kind === 'right' || kind === 'top' || kind === 'bottom') {

@@ -3,20 +3,12 @@ import { arrowBounds } from './shapes';
 import { rotatedAabb } from './transform';
 
 /**
- * Snap / single-select align guides only use media-like containers
- * (photos, video, audio, PDFs, tables, frames) — not freehand ink or ordinary shapes.
+ * Snap / auto-align guides use every visible shape — photos, drawings, text,
+ * stickies, arrows alike. Text in particular is a first-class anchor (a
+ * photo centers to a caption as well as to another photo).
  */
-export const ALIGN_SNAP_TARGET_TYPES: ReadonlySet<ShapeType> = new Set([
-  'image',
-  'video',
-  'audio',
-  'doc',
-  'table',
-  'frame',
-]);
-
-export function isAlignSnapTarget(type: ShapeType): boolean {
-  return ALIGN_SNAP_TARGET_TYPES.has(type);
+export function isAlignSnapTarget(_type: ShapeType): boolean {
+  return true;
 }
 
 /** World AABB of a shape, including rotation and arrow curves. */
@@ -39,6 +31,32 @@ export type SnapResult = {
   dy: number;
   guides: AlignGuide[];
 };
+
+/**
+ * Snap one box edge (or center) against neighbour edges. `want` selects
+ * which moving lines participate: 0 = min, 1 = center, 2 = max. Only those
+ * lines are tried, so a west drag never "wins" by aligning the anchored
+ * right edge. Score/threshold semantics match computeSnap.
+ */
+export function snapEdges(
+  moving: [number, number, number],
+  targets: number[],
+  threshold: number,
+  want: readonly number[]
+): { delta: number; pos: number } | null {
+  let best: { delta: number; pos: number } | null = null;
+  for (const i of want) {
+    const m = moving[i]!;
+    for (const t of targets) {
+      const delta = t - m;
+      const score = Math.abs(delta);
+      if (score < threshold && (!best || score < Math.abs(best.delta))) {
+        best = { delta, pos: t };
+      }
+    }
+  }
+  return best;
+}
 
 export type AlignKind =
   | 'left'

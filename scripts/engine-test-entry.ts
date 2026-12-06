@@ -9,8 +9,7 @@ export {
   alignViews,
   visualBox,
   groupBox,
-  isAlignSnapTarget,
-  ALIGN_SNAP_TARGET_TYPES,
+  snapEdges,
 } from '../src/core/align';
 export { applyKeybinds, getColorBinds, getToolBinds } from '../src/core/keybindings';
 export { tableGrid, normalizeTableSizes, shiftTableDivider, tableRiderIds, tableCarries, defaultFontSizeFor, textOverlayPaddingCss, textOverlayWidthPx, textOverlayLineHeight, LABEL_LINE_HEIGHT, TEXT_LINE_HEIGHT, TABLE_CELL_PAD_X, STICKY_TEXT_PAD, shapeLabelInnerWidth, FRAME_LABEL_PAD_X, frameHeaderHeight, frameTitleLine, tableCellStyle, labelInk, overlayDisplayColor, SHAPE_FONT, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W } from '../src/core/shapes';

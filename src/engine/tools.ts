@@ -1183,6 +1183,25 @@ export class SelectTool extends Tool {
       x = anchored.x;
       y = anchored.y;
     }
+    // Resize edges magnetize to neighbours (Alt/Shift bypasses, like moves).
+    if (!p.alt && !p.shift && !rot) {
+      const others =
+        this.snapBoxes ??
+        (this.snapBoxes = engine.collectSnapBoxes(this.originals));
+      const moving = new Set([r.shapeId, ...this.stuck.keys()]);
+      const snapped = engine.computeSnapForResize({ x, y, w, h }, r.handle, moving, others);
+      if (snapped.guides.length) {
+        x = snapped.box.x;
+        y = snapped.box.y;
+        w = snapped.box.w;
+        h = snapped.box.h;
+        engine.setSnapGuides(snapped.guides);
+      } else {
+        engine.clearSnapGuides();
+      }
+    } else if (!p.alt) {
+      engine.clearSnapGuides();
+    }
     if (orig.points) {
       // Signed scales from the live edges so crossing the opposite side flips geometry.
       const sx = orig.w !== 0 ? (right - left) / orig.w : 1;
@@ -1244,6 +1263,27 @@ export class SelectTool extends Tool {
     let h = Math.abs(bottom - top);
     if (w < MIN) { w = MIN; x = (left + right) / 2 - w / 2; }
     if (h < MIN) { h = MIN; y = (top + bottom) / 2 - h / 2; }
+    // Group resize magnetizes to outsiders (Alt/Shift bypasses, like moves).
+    if (!p.alt && !p.shift) {
+      const moving = new Set([...this.originals.keys(), ...this.stuck.keys()]);
+      const snapped = engine.computeSnapForResize(
+        { x, y, w, h },
+        handle,
+        moving,
+        this.snapBoxes ?? (this.snapBoxes = engine.collectSnapBoxes(this.originals))
+      );
+      if (snapped.guides.length) {
+        x = snapped.box.x;
+        y = snapped.box.y;
+        w = snapped.box.w;
+        h = snapped.box.h;
+        engine.setSnapGuides(snapped.guides);
+      } else {
+        engine.clearSnapGuides();
+      }
+    } else if (!p.alt) {
+      engine.clearSnapGuides();
+    }
     const patches: Array<[string, Partial<ShapeView>]> = [];
     const nextBox = { x, y, w, h };
     const hosts = new Set<string>();
