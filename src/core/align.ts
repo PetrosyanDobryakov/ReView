@@ -26,6 +26,98 @@ export type AlignGuide = {
   b1: number;
 };
 
+/** Sorted unique edge coords for O(log N) nearest-edge lookup. */
+export type EdgeIndex = { xs: number[]; ys: number[] };
+
+/** Build once per drag gesture: every target contributes 3 x-edges + 3 y-edges. */
+export function buildEdgeIndex(others: ShapeBox[]): EdgeIndex {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const o of others) {
+    xs.push(o.x, o.x + o.w / 2, o.x + o.w);
+    ys.push(o.y, o.y + o.h / 2, o.y + o.h);
+  }
+  xs.sort((a, b) => a - b);
+  ys.sort((a, b) => a - b);
+  // Dedupe (exact): repeated board grids collapse to one entry each.
+  const dx: number[] = [];
+  for (const v of xs) if (!dx.length || dx[dx.length - 1] !== v) dx.push(v);
+  const dy: number[] = [];
+  for (const v of ys) if (!dy.length || dy[dy.length - 1] !== v) dy.push(v);
+  return { xs: dx, ys: dy };
+}
+
+function nearestEdge(sorted: number[], v: number, threshold: number): number | null {
+  let lo = 0, hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < v) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: number | null = null;
+  let bestScore = threshold;
+  // Strictly inside the threshold (same semantics as the old scan: score < threshold).
+  for (const i of [lo - 1, lo]) {
+    if (i < 0 || i >= sorted.length) continue;
+    const score = Math.abs(sorted[i]! - v);
+    if (score < bestScore) {
+      bestScore = score;
+      best = sorted[i]!;
+    }
+  }
+  return best;
+}
+
+/**
+ * Snap outcome against a prebuilt edge index: identical deltas to computeSnap
+ * (9 candidate pairs per axis, strict threshold), but candidate edges come
+ * from one binary search per moving line instead of a scan over every box.
+ * Guides span the snapped line across the moving box only (no second pass
+ * over targets to find the donor — the span math dominated large boards).
+ */
+export function snapAgainstIndex(
+  movingBox: ShapeBox,
+  index: EdgeIndex,
+  threshold: number
+): SnapResult {
+  const lines: Array<{ m: number; kind: 'x' | 'y' }> = [
+    { m: movingBox.x, kind: 'x' },
+    { m: movingBox.x + movingBox.w / 2, kind: 'x' },
+    { m: movingBox.x + movingBox.w, kind: 'x' },
+    { m: movingBox.y, kind: 'y' },
+    { m: movingBox.y + movingBox.h / 2, kind: 'y' },
+    { m: movingBox.y + movingBox.h, kind: 'y' },
+  ];
+  let bestDx = 0, bestDy = 0;
+  let bestDxScore = Infinity, bestDyScore = Infinity;
+  let xPos: number | null = null, yPos: number | null = null;
+  for (const { m, kind } of lines) {
+    const hit = kind === 'x' ? nearestEdge(index.xs, m, threshold) : nearestEdge(index.ys, m, threshold);
+    if (hit === null) continue;
+    const score = Math.abs(hit - m);
+    if (kind === 'x' ? score < bestDxScore : score < bestDyScore) {
+      if (kind === 'x') { bestDxScore = score; bestDx = hit - m; xPos = hit; }
+      else { bestDyScore = score; bestDy = hit - m; yPos = hit; }
+    }
+  }
+  const guides: AlignGuide[] = [];
+  if (xPos !== null) {
+    guides.push({
+      orientation: 'v', pos: xPos,
+      a0: movingBox.y + bestDy, a1: movingBox.y + bestDy + movingBox.h,
+      b0: movingBox.y + bestDy, b1: movingBox.y + bestDy + movingBox.h,
+    });
+  }
+  if (yPos !== null) {
+    guides.push({
+      orientation: 'h', pos: yPos,
+      a0: movingBox.x + bestDx, a1: movingBox.x + bestDx + movingBox.w,
+      b0: movingBox.x + bestDx, b1: movingBox.x + bestDx + movingBox.w,
+    });
+  }
+  return { dx: bestDx, dy: bestDy, guides };
+}
+
 export type SnapResult = {
   dx: number;
   dy: number;
@@ -40,20 +132,18 @@ export type SnapResult = {
  */
 export function snapEdges(
   moving: [number, number, number],
-  targets: number[],
+  targets: EdgeIndex | number[],
   threshold: number,
   want: readonly number[]
 ): { delta: number; pos: number } | null {
+  const sorted = Array.isArray(targets) ? [...targets].sort((a, b) => a - b) : targets.xs;
   let best: { delta: number; pos: number } | null = null;
   for (const i of want) {
     const m = moving[i]!;
-    for (const t of targets) {
-      const delta = t - m;
-      const score = Math.abs(delta);
-      if (score < threshold && (!best || score < Math.abs(best.delta))) {
-        best = { delta, pos: t };
-      }
-    }
+    const hit = nearestEdge(sorted, m, threshold);
+    if (hit === null) continue;
+    const delta = hit - m;
+    if (!best || Math.abs(delta) < Math.abs(best.delta)) best = { delta, pos: hit };
   }
   return best;
 }

@@ -104,12 +104,15 @@ import {
   rotateHitRadius,
 } from '../core/pointerEnv';
 import {
+  buildEdgeIndex,
   computeSnap,
   groupBox,
+  snapAgainstIndex,
   snapEdges,
   visualBox,
   type AlignGuide,
   type AlignKind,
+  type EdgeIndex,
   alignViews,
 } from '../core/align';
 import { portPos, PORTS, EDGE_PORTS, type PortId, connectedArrowGeometry, worldPortDir, arrowBounds, withArrowVisualBounds, arrowWaypoints, projectArrowInsert, removeArrowWaypoint } from '../core/shapes';
@@ -148,6 +151,12 @@ const DRAFT_TIP_LEAD_SEC = 0.25;
 
 /** Laser-pointer trail lifetime after the tip stops (local + peers). */
 const LASER_FADE_MS = 1500;
+/**
+ * Snap window margin around the moving box (world units): far-away same-row
+ * guides keep working, but a huge board's far side never enters the per-move
+ * index. 4000 covers a full screen row at any sane zoom.
+ */
+const SNAP_WINDOW_MARGIN = 4000;
 /** Flip-card squash-stretch + dice shuffle durations. */
 const FLIP_MS = 260;
 const DIE_MS = 550;
@@ -1912,7 +1921,7 @@ export class Engine {
     originals: Map<string, ShapeView>,
     dx: number,
     dy: number,
-    others?: ShapeBox[]
+    others?: ShapeBox[] | EdgeIndex
   ): { dx: number; dy: number; guides: AlignGuide[] } {
     const movingViews: ShapeView[] = [];
     for (const v of originals.values()) {
@@ -1943,6 +1952,11 @@ export class Engine {
       }
       return out;
     })();
+    // Indexed path: one binary search per moving edge, no scan over targets.
+    if (!Array.isArray(otherBoxes)) {
+      const res = snapAgainstIndex(movedBox, otherBoxes, threshold);
+      return { dx: dx + res.dx, dy: dy + res.dy, guides: res.guides };
+    }
     const res = computeSnap(movedBox, otherBoxes, threshold);
     // res.dx is delta to add to movedBox to snap, so final dx = dx + res.dx
     return { dx: dx + res.dx, dy: dy + res.dy, guides: res.guides };
@@ -1958,10 +1972,14 @@ export class Engine {
     resized: ShapeBox,
     handle: string,
     movingIds: Set<string>,
-    others?: ShapeBox[]
+    others?: ShapeBox[] | EdgeIndex
   ): { box: ShapeBox; guides: AlignGuide[] } {
     const threshold = 8 / this.camera.zoom;
-    const otherBoxes = others ?? (() => {
+    // Indexed path (gesture cache from collectSnapEdges): O(log N) per move.
+    // Array path (direct callers / tests): index it once here.
+    const index: EdgeIndex | null = others && !Array.isArray(others) ? others : null;
+    const boxes: ShapeBox[] | null = Array.isArray(others) ? others : null;
+    const otherBoxes: ShapeBox[] = boxes ?? (() => {
       const out: ShapeBox[] = [];
       for (const [id, v] of this.views) {
         if (movingIds.has(id)) continue;
@@ -1969,8 +1987,8 @@ export class Engine {
       }
       return out;
     })();
-    const res = computeSnap(resized, otherBoxes, threshold);
-    if (!res.guides.length) return { box: resized, guides: [] };
+    const edgeIndex: EdgeIndex = index ?? buildEdgeIndex(otherBoxes);
+    void index;
     // Only the dragged edges may move: snap each free edge to the snapped
     // position the move solver found, keep anchored edges exactly.
     const movesE = handle.includes('e');
@@ -1992,42 +2010,25 @@ export class Engine {
       ...(movesS ? [2] : []),
       ...((movesN || movesS) && !(movesN && movesS) ? [1] : []),
     ];
-    const xTargets: number[] = [];
-    const yTargets: number[] = [];
-    for (const o of otherBoxes) {
-      xTargets.push(o.x, o.x + o.w / 2, o.x + o.w);
-      yTargets.push(o.y, o.y + o.h / 2, o.y + o.h);
-    }
     const mx: [number, number, number] = [resized.x, resized.x + resized.w / 2, resized.x + resized.w];
     const my: [number, number, number] = [resized.y, resized.y + resized.h / 2, resized.y + resized.h];
-    const snapX = wantX.length ? snapEdges(mx, xTargets, threshold, wantX) : null;
-    const snapY = wantY.length ? snapEdges(my, yTargets, threshold, wantY) : null;
+    const snapX = wantX.length ? snapEdges(mx, edgeIndex, threshold, wantX) : null;
+    const snapY = wantY.length ? snapEdges(my, edgeIndex, threshold, wantY) : null;
     if (!snapX && !snapY) return { box: resized, guides: [] };
-    void res;
     let nx = resized.x, ny = resized.y, nw = resized.w, nh = resized.h;
     let vGuide: AlignGuide | null = null;
     let hGuide: AlignGuide | null = null;
     if (snapX) {
+      // Span: the resized box itself. The old donor-spanning walk (O(N) per
+      // fired guide) is gone: the line reads the same at 60fps without it.
       const g: AlignGuide = {
         orientation: 'v',
         pos: snapX.pos,
-        a0: Math.min(resized.y, Infinity),
-        a1: 0,
-        b0: 0,
-        b1: 0,
+        a0: resized.y,
+        a1: resized.y + resized.h,
+        b0: resized.y,
+        b1: resized.y + resized.h,
       };
-      // Span: dragged box + the target it aligned to.
-      let t0 = Infinity, t1 = -Infinity;
-      for (const o of otherBoxes) {
-        if (Math.abs(o.x - snapX.pos) < 1e-9 || Math.abs(o.x + o.w / 2 - snapX.pos) < 1e-9 || Math.abs(o.x + o.w - snapX.pos) < 1e-9) {
-          t0 = Math.min(t0, o.y);
-          t1 = Math.max(t1, o.y + o.h);
-        }
-      }
-      g.a0 = Math.min(resized.y, t0);
-      g.a1 = Math.max(resized.y + resized.h, t1);
-      g.b0 = t0;
-      g.b1 = t1;
       // Apply to the dragged edge; center snaps slide the whole side.
       const i = mx[0]! + snapX.delta === snapX.pos ? 0 : mx[2]! + snapX.delta === snapX.pos ? 2 : 1;
       if (i === 2 && movesE) { nw = snapX.pos - nx; vGuide = g; }
@@ -2042,22 +2043,11 @@ export class Engine {
       const g: AlignGuide = {
         orientation: 'h',
         pos: snapY.pos,
-        a0: Math.min(resized.x, Infinity),
-        a1: 0,
-        b0: 0,
-        b1: 0,
+        a0: resized.x,
+        a1: resized.x + resized.w,
+        b0: resized.x,
+        b1: resized.x + resized.w,
       };
-      let t0 = Infinity, t1 = -Infinity;
-      for (const o of otherBoxes) {
-        if (Math.abs(o.y - snapY.pos) < 1e-9 || Math.abs(o.y + o.h / 2 - snapY.pos) < 1e-9 || Math.abs(o.y + o.h - snapY.pos) < 1e-9) {
-          t0 = Math.min(t0, o.x);
-          t1 = Math.max(t1, o.x + o.w);
-        }
-      }
-      g.a0 = Math.min(resized.x, t0);
-      g.a1 = Math.max(resized.x + resized.w, t1);
-      g.b0 = t0;
-      g.b1 = t1;
       const j = my[0]! + snapY.delta === snapY.pos ? 0 : my[2]! + snapY.delta === snapY.pos ? 2 : 1;
       if (j === 2 && movesS) { nh = snapY.pos - ny; hGuide = g; }
       else if (j === 0 && movesN) { nh = ny + nh - snapY.pos; ny = snapY.pos; hGuide = g; }
@@ -2075,13 +2065,36 @@ export class Engine {
   }
 
   /**
-   * Snap candidates for one drag gesture: every view except the moving
-   * shapes and their riders, boxed once. The non-moving board does not
-   * change mid-gesture, so per-move rescans only re-boxed the same shapes
-   * (pen point arrays included) on every pointermove. A shape added by a
+   * Snap candidates for one drag gesture: views near the moving shapes,
+   * as a sorted edge index. The non-moving board is static mid-gesture, so
+   * per-move work is O(log K) binary searches over K window neighbours, not
+   * a scan over every box on every pointermove. Far-away same-row guides
+   * still work: the window covers the moving box plus a wide margin
+   * (thousands of world units), not just the viewport. A shape added by a
    * peer mid-drag becomes a target on the next gesture.
    */
   collectSnapBoxes(originals: Map<string, ShapeView>): ShapeBox[] {
+    const moving = groupBox([...originals.values()]);
+    return this.snapWindowBoxes(originals, moving, SNAP_WINDOW_MARGIN);
+  }
+
+  /**
+   * Gesture-cached edge index over a spatial window around the moving box:
+   * boxing a few hundred neighbours costs one pass at drag start; per-move
+   * snapping is then pure O(log K) edge lookups. The window is wide enough
+   * that far-away same-row guides keep working; Alt bypasses everything.
+   */
+  collectSnapEdges(originals: Map<string, ShapeView>): EdgeIndex {
+    const moving = groupBox([...originals.values()]);
+    return buildEdgeIndex(this.snapWindowBoxes(originals, moving, SNAP_WINDOW_MARGIN));
+  }
+
+  /** Boxes of views intersecting the snap window (moving box + margin). */
+  private snapWindowBoxes(
+    originals: Map<string, ShapeView>,
+    moving: ShapeBox | null,
+    margin: number
+  ): ShapeBox[] {
     // Riders move with their hosts, so they can never be snap targets — but
     // resolving them scans every view. Only shapes that can host riders
     // (media/frames/tables) pay that scan, once per gesture.
@@ -2089,9 +2102,28 @@ export class Engine {
       ? new Set(this.ridersOfHosts([...originals.keys()]))
       : new Set<string>();
     const out: ShapeBox[] = [];
-    for (const [id, v] of this.views) {
+    if (!moving) {
+      for (const [id, v] of this.views) {
+        if (originals.has(id) || riderSkip.has(id)) continue;
+        out.push(visualBox(v));
+      }
+      return out;
+    }
+    const win: ShapeBox = {
+      x: moving.x - margin,
+      y: moving.y - margin,
+      w: moving.w + margin * 2,
+      h: moving.h + margin * 2,
+    };
+    for (const id of this.grid.query(win)) {
       if (originals.has(id) || riderSkip.has(id)) continue;
-      out.push(visualBox(v));
+      const v = this.views.get(id);
+      if (!v) continue;
+      // Cell query is coarse (512-cell blocks): refine by true intersection
+      // so a huge board's far side never enters the per-move index.
+      const b = visualBox(v);
+      if (!intersects(b, win)) continue;
+      out.push(b);
     }
     return out;
   }

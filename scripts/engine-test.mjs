@@ -88,7 +88,7 @@ const canvas = {
   getContext: () => ctxProxy,
 };
 
-const { Engine, store, settings, displayInk, computeSnap, alignViews, visualBox, applyKeybinds, getColorBinds, getToolBinds, tableGrid, normalizeTableSizes, shiftTableDivider, tableRiderIds, tableCarries, splitStrokeByErasedIndices, shapesToSvg, jpegToPdf, defaultFontSizeFor, cropFractions, uncroppedBox, restoreUncroppedBox, describeArrow, renderFormula, isFormulaCached, shapesFromClipboardText, worldPortDir, connectedArrowGeometry, tableCellAt, containedInShape, hostRiderIds, stackOrderIndex, localToWorld, rotateShapeAround, arrowHeadLength, mapAlongTableFractions, tableAxisIndex, textOverlayPaddingCss, textOverlayWidthPx, textOverlayLineHeight, LABEL_LINE_HEIGHT, TEXT_LINE_HEIGHT, TABLE_CELL_PAD_X, STICKY_TEXT_PAD, shapeLabelInnerWidth, FRAME_LABEL_PAD_X, frameHeaderHeight, frameTitleLine, tableCellStyle, labelInk, overlayDisplayColor, SHAPE_FONT, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W, reanchorCroppedBox, penStrokeWidthForSize, textOverlayAllowsRich, flushOpenTextEditor, persistOpenEditors, ORBIT_PAPER, ORBIT_COLORS, isWriteGestureActive, closeWriteGate, exportDownloadEnabled, cssBackgroundIsHighlight, measureStyleFromSpans, htmlToSpans, spansToPlain, pointInShape, docPageIndex, docPageStep, graphBlurCancels, graphChromeKind, overlayKeepEdit, overlayCommitEdit, overlayFinishNow, require2dContext, zoomedPortalPosition, arrowBounds, arrowHitPolyline, arrowWaypoints, projectArrowInsert, insertArrowWaypoint, removeArrowWaypoint, ARROW_MAX_POINTS, arrowGeomCacheSizeForTest, clearArrowGeomCacheForTest, wrapText: wrapTextLines, wrapTextCacheSizeForTest, clearWrapTextCacheForTest, setPaintZoom } = await import('./engine-bundle.mjs');
+const { Engine, store, settings, displayInk, computeSnap, buildEdgeIndex, snapAgainstIndex, alignViews, visualBox, applyKeybinds, getColorBinds, getToolBinds, tableGrid, normalizeTableSizes, shiftTableDivider, tableRiderIds, tableCarries, splitStrokeByErasedIndices, shapesToSvg, jpegToPdf, defaultFontSizeFor, cropFractions, uncroppedBox, restoreUncroppedBox, describeArrow, renderFormula, isFormulaCached, shapesFromClipboardText, worldPortDir, connectedArrowGeometry, tableCellAt, containedInShape, hostRiderIds, stackOrderIndex, localToWorld, rotateShapeAround, arrowHeadLength, mapAlongTableFractions, tableAxisIndex, textOverlayPaddingCss, textOverlayWidthPx, textOverlayLineHeight, LABEL_LINE_HEIGHT, TEXT_LINE_HEIGHT, TABLE_CELL_PAD_X, STICKY_TEXT_PAD, shapeLabelInnerWidth, FRAME_LABEL_PAD_X, frameHeaderHeight, frameTitleLine, tableCellStyle, labelInk, overlayDisplayColor, SHAPE_FONT, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W, reanchorCroppedBox, penStrokeWidthForSize, textOverlayAllowsRich, flushOpenTextEditor, persistOpenEditors, ORBIT_PAPER, ORBIT_COLORS, isWriteGestureActive, closeWriteGate, exportDownloadEnabled, cssBackgroundIsHighlight, measureStyleFromSpans, htmlToSpans, spansToPlain, pointInShape, docPageIndex, docPageStep, graphBlurCancels, graphChromeKind, overlayKeepEdit, overlayCommitEdit, overlayFinishNow, require2dContext, zoomedPortalPosition, arrowBounds, arrowHitPolyline, arrowWaypoints, projectArrowInsert, insertArrowWaypoint, removeArrowWaypoint, ARROW_MAX_POINTS, arrowGeomCacheSizeForTest, clearArrowGeomCacheForTest, wrapText: wrapTextLines, wrapTextCacheSizeForTest, clearWrapTextCacheForTest, setPaintZoom } = await import('./engine-bundle.mjs');
 
 const engine = new Engine(canvas);
 assert.equal(engine.tool.id, 'select', 'default tool is select');
@@ -2375,8 +2375,42 @@ assert.ok(Math.abs(rsWestExact.box.x - 20100) < 1e-6, 'resize left edge snaps ex
 assert.ok(Math.abs(rsWestExact.box.x + rsWestExact.box.w - 20197) < 1e-6, 'west resize keeps the anchored right edge');
 store.removeShapes([rsTarget, rsNeighbour2]);
 store.flushPendingPatches();
-store.removeShapes([rsTarget]);
-store.flushPendingPatches();
+
+// Indexed snap == full-scan snap: same deltas, guides at the same positions.
+// Far-away same-row guides keep working inside the 4000-unit snap window.
+{
+  const farA = { x: 0, y: 0, w: 100, h: 100 };
+  const farB = { x: 3500, y: 0, w: 100, h: 100 };
+  const idx = buildEdgeIndex([farA, farB]);
+  const near = snapAgainstIndex({ x: 3595, y: 0, w: 100, h: 100 }, idx, 8);
+  const full = computeSnap({ x: 3595, y: 0, w: 100, h: 100 }, [farA, farB], 8);
+  assert.equal(near.dx, full.dx, 'indexed dx matches full scan (far same-row guide)');
+  assert.equal(near.dy, full.dy, 'indexed dy matches full scan');
+  assert.equal(near.guides.length, full.guides.length, 'same guide count');
+  // Engine window: a donor 3500 units away (inside the 4000 margin) snaps;
+  // a donor 9000 units away never enters the per-move index.
+  const winNear = store.addShape({
+    type: 'rect', x: 30000, y: 30000, w: 100, h: 100,
+    fill: '#fff', stroke: '#000', strokeWidth: 2,
+  });
+  const winFar = store.addShape({
+    type: 'rect', x: 39000, y: 30000, w: 100, h: 100,
+    fill: '#fff', stroke: '#000', strokeWidth: 2,
+  });
+  store.flushPendingPatches();
+  const winEdgeNear = engine.collectSnapEdges(new Map([[winNear, engine.views.get(winNear)]]));
+  const winEdgeFar = engine.collectSnapEdges(new Map([[winFar, engine.views.get(winFar)]]));
+  assert.ok(winEdgeNear.xs.length > 10, 'window index holds many edges near the board');
+  // far shape's window does not reach back 9000 units to the board cluster
+  const winProbe = engine.computeSnapForMove(
+    new Map([[winFar, engine.views.get(winFar)]]),
+    0, 0,
+    winEdgeFar
+  );
+  assert.equal(winProbe.dx, 0, 'isolated far shape gets no phantom snap');
+  store.removeShapes([winNear, winFar]);
+  store.flushPendingPatches();
+}
 
 const darkArrow = shapesToSvg(
   [

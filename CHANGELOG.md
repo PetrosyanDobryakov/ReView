@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+## 0.17.52
+
+### Drag stays smooth on huge boards
+
+- Snap lookups went from a full-board scan per pointermove to a gesture-wide
+  sorted edge index: O(log K) binary searches over K neighbours in a wide
+  window around the dragged shape (~170x faster per move at 3000 targets).
+  Far-away same-row guides still work — the window spans thousands of world
+  units, not just the viewport. Guide spans draw from the dragged box only
+  (the old donor-spanning walk is gone); resize edges reuse the same index.
+  Same deltas as before, verified by an equivalence test.
+
 ## 0.17.51
 
 ### Snap to everything, resize snaps, page names survive compact

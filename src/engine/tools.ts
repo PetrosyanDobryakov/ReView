@@ -135,12 +135,12 @@ export class SelectTool extends Tool {
   /** annotations riding on a moved image, snapshotted at drag start */
   private stuck = new Map<string, ShapeView>();
   /**
-   * Snap candidates for the current move gesture, boxed once at the first
+   * Snap candidates for the current move gesture, indexed once at the first
    * move. Guides span the whole board, so per-move spatial filtering missed
    * far-away targets; the non-moving board is static mid-gesture, so one
-   * full collection per drag is both exact and cheaper.
+   * full collection per drag is both exact and cheaper (O(log N) per move).
    */
-  private snapBoxes: ShapeBox[] | null = null;
+  private snapBoxes: import('../core/align').EdgeIndex | null = null;
   private marquee: ShapeBox | null = null;
   private rotateStartAngle = 0;
   private rotateOrigDeg = 0;
@@ -671,7 +671,7 @@ export class SelectTool extends Tool {
       let dy = p.world.y - this.start.y;
       let guides: import('../core/align').AlignGuide[] = [];
       if (!p.alt) {
-        if (!this.snapBoxes) this.snapBoxes = engine.collectSnapBoxes(this.originals);
+        if (!this.snapBoxes) this.snapBoxes = engine.collectSnapEdges(this.originals);
         const snapped = engine.computeSnapForMove(this.originals, dx, dy, this.snapBoxes);
         dx = snapped.dx;
         dy = snapped.dy;
@@ -1187,7 +1187,7 @@ export class SelectTool extends Tool {
     if (!p.alt && !p.shift && !rot) {
       const others =
         this.snapBoxes ??
-        (this.snapBoxes = engine.collectSnapBoxes(this.originals));
+        (this.snapBoxes = engine.collectSnapEdges(this.originals));
       const moving = new Set([r.shapeId, ...this.stuck.keys()]);
       const snapped = engine.computeSnapForResize({ x, y, w, h }, r.handle, moving, others);
       if (snapped.guides.length) {
@@ -1270,7 +1270,7 @@ export class SelectTool extends Tool {
         { x, y, w, h },
         handle,
         moving,
-        this.snapBoxes ?? (this.snapBoxes = engine.collectSnapBoxes(this.originals))
+        this.snapBoxes ?? (this.snapBoxes = engine.collectSnapEdges(this.originals))
       );
       if (snapped.guides.length) {
         x = snapped.box.x;

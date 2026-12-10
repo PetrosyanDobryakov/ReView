@@ -5,10 +5,12 @@ export { cropFractions, describeArrow, displayInk, uncroppedBox, restoreUncroppe
 export { ORBIT_PAPER, ORBIT_COLORS } from '../src/core/orbit';
 export { isWriteGestureActive, closeWriteGate } from '../src/core/writeGate';
 export {
+  buildEdgeIndex,
   computeSnap,
   alignViews,
   visualBox,
   groupBox,
+  snapAgainstIndex,
   snapEdges,
 } from '../src/core/align';
 export { applyKeybinds, getColorBinds, getToolBinds } from '../src/core/keybindings';
