@@ -27,15 +27,36 @@ export type AlignGuide = {
 };
 
 /** Sorted unique edge coords for O(log N) nearest-edge lookup. */
-export type EdgeIndex = { xs: number[]; ys: number[] };
+export type EdgeIndex = {
+  xs: number[];
+  ys: number[];
+  /** Donor span per snapped x-edge (first donor's y-range) — restores the old long guides. */
+  xSpan: Map<number, [number, number]>;
+  /** Donor span per snapped y-edge (first donor's x-range). */
+  ySpan: Map<number, [number, number]>;
+};
 
 /** Build once per drag gesture: every target contributes 3 x-edges + 3 y-edges. */
 export function buildEdgeIndex(others: ShapeBox[]): EdgeIndex {
   const xs: number[] = [];
   const ys: number[] = [];
+  const xSpan = new Map<number, [number, number]>();
+  const ySpan = new Map<number, [number, number]>();
   for (const o of others) {
-    xs.push(o.x, o.x + o.w / 2, o.x + o.w);
-    ys.push(o.y, o.y + o.h / 2, o.y + o.h);
+    const ex = [o.x, o.x + o.w / 2, o.x + o.w];
+    const ey = [o.y, o.y + o.h / 2, o.y + o.h];
+    for (const v of ex) {
+      xs.push(v);
+      const prev = xSpan.get(v);
+      if (!prev) xSpan.set(v, [o.y, o.y + o.h]);
+      else xSpan.set(v, [Math.min(prev[0], o.y), Math.max(prev[1], o.y + o.h)]);
+    }
+    for (const v of ey) {
+      ys.push(v);
+      const prev = ySpan.get(v);
+      if (!prev) ySpan.set(v, [o.x, o.x + o.w]);
+      else ySpan.set(v, [Math.min(prev[0], o.x), Math.max(prev[1], o.x + o.w)]);
+    }
   }
   xs.sort((a, b) => a - b);
   ys.sort((a, b) => a - b);
@@ -44,7 +65,7 @@ export function buildEdgeIndex(others: ShapeBox[]): EdgeIndex {
   for (const v of xs) if (!dx.length || dx[dx.length - 1] !== v) dx.push(v);
   const dy: number[] = [];
   for (const v of ys) if (!dy.length || dy[dy.length - 1] !== v) dy.push(v);
-  return { xs: dx, ys: dy };
+  return { xs: dx, ys: dy, xSpan, ySpan };
 }
 
 function nearestEdge(sorted: number[], v: number, threshold: number): number | null {
@@ -72,8 +93,8 @@ function nearestEdge(sorted: number[], v: number, threshold: number): number | n
  * Snap outcome against a prebuilt edge index: identical deltas to computeSnap
  * (9 candidate pairs per axis, strict threshold), but candidate edges come
  * from one binary search per moving line instead of a scan over every box.
- * Guides span the snapped line across the moving box only (no second pass
- * over targets to find the donor — the span math dominated large boards).
+ * Guides span from the moving box to the donor (the old long lines across
+ * the board), via the index's donor-span maps — no per-move scan.
  */
 export function snapAgainstIndex(
   movingBox: ShapeBox,
@@ -102,17 +123,23 @@ export function snapAgainstIndex(
   }
   const guides: AlignGuide[] = [];
   if (xPos !== null) {
+    const span = index.xSpan.get(xPos);
     guides.push({
       orientation: 'v', pos: xPos,
-      a0: movingBox.y + bestDy, a1: movingBox.y + bestDy + movingBox.h,
-      b0: movingBox.y + bestDy, b1: movingBox.y + bestDy + movingBox.h,
+      a0: Math.min(movingBox.y + bestDy, span?.[0] ?? movingBox.y + bestDy),
+      a1: Math.max(movingBox.y + bestDy + movingBox.h, span?.[1] ?? movingBox.y + bestDy + movingBox.h),
+      b0: span?.[0] ?? movingBox.y + bestDy,
+      b1: span?.[1] ?? movingBox.y + bestDy + movingBox.h,
     });
   }
   if (yPos !== null) {
+    const span = index.ySpan.get(yPos);
     guides.push({
       orientation: 'h', pos: yPos,
-      a0: movingBox.x + bestDx, a1: movingBox.x + bestDx + movingBox.w,
-      b0: movingBox.x + bestDx, b1: movingBox.x + bestDx + movingBox.w,
+      a0: Math.min(movingBox.x + bestDx, span?.[0] ?? movingBox.x + bestDx),
+      a1: Math.max(movingBox.x + bestDx + movingBox.w, span?.[1] ?? movingBox.x + bestDx + movingBox.w),
+      b0: span?.[0] ?? movingBox.x + bestDx,
+      b1: span?.[1] ?? movingBox.x + bestDx + movingBox.w,
     });
   }
   return { dx: bestDx, dy: bestDy, guides };

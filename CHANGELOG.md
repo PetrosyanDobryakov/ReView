@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+## 0.17.53
+
+### Far guides are back, drag stays fast
+
+- 0.17.52 fixed the lag but broke the feature: the snap window cut distant
+  targets, and guide lines no longer reached their donors. Now the edge
+  index covers the whole board again — same magnets and same long guides
+  as 0.17.51 — while per-move lookups stay O(log N) binary searches
+  (~170x faster than the old per-move scan on 3000 targets). Donor spans
+  ride in the index itself (first-donor extents per edge), so no per-move
+  scan is needed to draw the long lines. Verified by an equivalence test
+  (identical deltas and guide spans vs the full scan, including a 3500-unit
+  same-row guide).
+
 ## 0.17.52
 
 ### Drag stays smooth on huge boards

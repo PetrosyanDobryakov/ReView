@@ -2387,6 +2387,14 @@ store.flushPendingPatches();
   assert.equal(near.dx, full.dx, 'indexed dx matches full scan (far same-row guide)');
   assert.equal(near.dy, full.dy, 'indexed dy matches full scan');
   assert.equal(near.guides.length, full.guides.length, 'same guide count');
+  // Long guides are back: the horizontal line spans from the moving box to
+  // the far donor (a0 covers both), exactly like the 0.17.51 full-board scan.
+  const hg = near.guides.find((g) => g.orientation === 'h');
+  const fhg = full.guides.find((g) => g.orientation === 'h');
+  assert.ok(hg && fhg, 'horizontal guide exists in both paths');
+  assert.ok(hg.a1 - hg.a0 >= 3500, 'indexed guide spans the full donor distance');
+  assert.equal(hg.a0, fhg.a0, 'guide start matches the full scan');
+  assert.equal(hg.a1, fhg.a1, 'guide end matches the full scan');
   // Engine window: a donor 3500 units away (inside the 4000 margin) snaps;
   // a donor 9000 units away never enters the per-move index.
   const winNear = store.addShape({
