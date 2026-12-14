@@ -6,9 +6,10 @@ import { parseDocLinks, parseDocText } from '../core/shapes';
  * Selectable PDF text over the paper sheet (document mode). Lines come from
  * the import's text extraction, positioned in % of the sheet; container-query
  * units keep type scaled through zoom without touching the DOM per frame.
- * Shown only with the select tool armed: drawing tools need the raw canvas.
- * A clean click on linked text opens the link (mirrors the canvas handler,
- * which the overlay otherwise shadows).
+ * Rendered only while the pager's text mode is on — otherwise the canvas
+ * stays fully interactive (marquee, pan, wheel zoom). A clean click on
+ * linked text opens the link (mirrors the canvas handler the overlay
+ * otherwise shadows).
  */
 export function PdfTextLayer({
   engine,

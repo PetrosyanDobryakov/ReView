@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## 0.17.62
+
+### Marquee works on paper, text mode back on its button
+
+- Fixed dead drags on the locked paper: in document mode a drag starting
+  on the sheet now marquees exactly like empty canvas, so area selection
+  works everywhere again. Click still selects the paper itself.
+- Text selection is back on its pager button, off by default: the canvas
+  stays fully interactive (marquee, pan, wheel zoom) until you explicitly
+  switch the sheet into text mode. No more overlay eating gestures.
+
 ## 0.17.61
 
 ### Steady link cursor, auto text-select, searchable export

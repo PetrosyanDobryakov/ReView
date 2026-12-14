@@ -1067,6 +1067,11 @@ export class Engine {
     this.dirty = true;
   }
 
+  /** True while a PDF document is open (tools use it to treat locked paper as background). */
+  docModeOn(): boolean {
+    return this.docMode;
+  }
+
   /** Largest single-page doc in views is the paper sheet. */
   private refreshDocClip(): void {
     if (!this.docMode) {

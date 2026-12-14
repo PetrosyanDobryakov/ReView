@@ -485,6 +485,12 @@ export class SelectTool extends Tool {
         this.mode = 'move';
         this.snapshotRiders(engine);
       }
+      else if (hitTarget && engine.docModeOn()) {
+        // Document mode: locked paper is the background, not a grab target —
+        // drags starting on it marquee exactly like empty canvas does.
+        this.mode = 'marquee';
+        this.marquee = { x: p.world.x, y: p.world.y, w: 0, h: 0 };
+      }
       else if (!hitTarget) {
         this.mode = 'marquee';
         this.marquee = { x: p.world.x, y: p.world.y, w: 0, h: 0 };

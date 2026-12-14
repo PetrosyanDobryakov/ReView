@@ -181,7 +181,15 @@ function pushSep(entries: MenuEntry[]): void {
 }
 
 /** Page stepper for PDF documents: ‹ N / M › in its own floating island. */
-function PdfPager({ locale }: { locale: LocaleId }) {
+function PdfPager({
+  locale,
+  textSelect,
+  onToggleTextSelect,
+}: {
+  locale: LocaleId;
+  textSelect: boolean;
+  onToggleTextSelect: () => void;
+}) {
   const [pages, setPages] = useState<string[]>(() => listPages());
   const [cur, setCur] = useState<string>(() => currentPageId());
   useEffect(
@@ -213,6 +221,17 @@ function PdfPager({ locale }: { locale: LocaleId }) {
       <span className="pdf-pager-label" aria-live="polite">
         {idx + 1} / {pages.length}
       </span>
+      <button
+        type="button"
+        className="icon-btn"
+        title={t(locale, 'textSelect')}
+        aria-label={t(locale, 'textSelect')}
+        aria-pressed={textSelect}
+        onClick={onToggleTextSelect}
+        style={textSelect ? { background: 'var(--chrome-active-bg)', color: 'var(--chrome-accent-strong)' } : undefined}
+      >
+        <Icon name="text" />
+      </button>
       <button
         type="button"
         className="icon-btn"
@@ -326,6 +345,8 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const [ephemeral, setEphemeral] = useState(() => !isBoardPersistedLocally(getBoard(boardId)));
   const [joinPrompt, setJoinPrompt] = useState(false);
   const [hostOffline, setHostOffline] = useState(false);
+  /** PDF text mode (pager button): paper shows selectable text; off = plain canvas. */
+  const [pdfTextSelect, setPdfTextSelect] = useState(false);
   /** Synced board kind: guests read 'pdf' from Y meta (local records never sync). */
   const [remotePdf, setRemotePdf] = useState(false);
   const isPdfBoard = boardKind(boardMeta) === 'pdf' || remotePdf;
@@ -374,6 +395,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     syncWasOnline.current = false;
     setHostOffline(false);
     setUiHidden(false);
+    setPdfTextSelect(false);
     setZoomMenuOpen(false);
     recordBoardVisit(boardId);
   }, [boardId]);
@@ -1505,12 +1527,18 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
           {t(locale, 'showUi')}
         </div>
       )}
-      {isPdfBoard ? <PdfPager locale={locale} /> : null}
-      {isPdfBoard && tool === 'select' && engineRef.current
+      {isPdfBoard ? (
+        <PdfPager
+          locale={locale}
+          textSelect={pdfTextSelect}
+          onToggleTextSelect={() => setPdfTextSelect((v) => !v)}
+        />
+      ) : null}
+      {isPdfBoard && pdfTextSelect && engineRef.current
         ? (() => {
             const eng = engineRef.current!;
             const paper = findPaperShape(eng);
-            return paper ? <PdfTextLayer engine={eng} paperId={paper.id} selectable /> : null;
+            return paper ? <PdfTextLayer engine={eng} paperId={paper.id} selectable={pdfTextSelect} /> : null;
           })()
         : null}
       <header className="file-bar" ref={fileBarRef}>

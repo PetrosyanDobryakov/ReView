@@ -2574,7 +2574,9 @@ button.brand {
   user-select: none;
 }
 /* Transparent selectable PDF text over the paper sheet. Container-type size
-   makes cqw units track zoom without per-frame DOM writes. */
+   makes cqw units track zoom without per-frame DOM writes. Spans stay
+   click-through so canvas marquee always works; holding Shift arms them
+   for real text selection. */
 .pdf-text-layer {
   position: fixed;
   left: 0;
@@ -2592,6 +2594,7 @@ button.brand {
   overflow: hidden;
   line-height: 1.15;
   cursor: text;
+  pointer-events: auto;
 }
 .pdf-text-layer span::selection {
   background: rgba(90, 150, 255, 0.45);
