@@ -1054,6 +1054,9 @@ export class Engine {
     this.docMode = on;
     this.linkHoverUrl = null;
     this.downClient = null;
+    // Small default strokes feel huge on a 560-unit sheet; the document
+    // paper is wider and the zoom ceiling rises with it.
+    this.camera.maxZoom = on ? 12 : 4;
     if (on) this.refreshDocClip();
     else this.docClip = null;
     this.dirty = true;
@@ -3529,9 +3532,9 @@ export class Engine {
     return Boolean(v && v.type === 'image' && !v.locked);
   }
 
-  async addDocument(pages: string[], ratio: number, at?: { x: number; y: number }, pageId?: string): Promise<string | null> {
+  async addDocument(pages: string[], ratio: number, at?: { x: number; y: number }, pageId?: string, width?: number): Promise<string | null> {
     if (!pages.length) return null;
-    const maxShow = 560;
+    const maxShow = width ?? 560;
     const w = maxShow;
     const h = Math.round(maxShow / (ratio || 0.707));
     const pos = at ?? { x: this.camera.x, y: this.camera.y };

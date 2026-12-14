@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+## 0.17.58
+
+### Bigger sheet, deeper zoom, link cursor
+
+- The document sheet is now twice as wide in world units, so default pens
+  and highlighters read as fine handwriting instead of fat markers, and
+  small text has room to breathe. Zoom ceiling in document mode rises from
+  4x to 12x; combined with the 3x page raster, close-up work stays crisp.
+- Hyperlink hover shows a pointer cursor. Note: links and selectable text
+  live in papers created at import time, so documents imported before
+  0.17.56 need one reimport to gain links, text selection, and the cursor.
+
 ## 0.17.57
 
 ### Vector-fresh zoom, real text selection, honest export

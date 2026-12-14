@@ -26,6 +26,10 @@ import { jpegsToPdf } from './exportVector';
 
 export const PDF_PAGE_RATIO = 1240 / 1754;
 
+/** Document paper width in world units — roomy enough that default pen
+ *  strokes read as fine handwriting, not markers. */
+export const PDF_PAPER_W = 1100;
+
 type StagedPdfInit = { kind: 'blank' } | { kind: 'file'; file: File };
 
 const stagedInits = new Map<string, StagedPdfInit>();
@@ -98,7 +102,8 @@ async function placePaper(
     [dataUrl],
     ratio,
     { x: engine.camera.x, y: engine.camera.y },
-    pageId
+    pageId,
+    PDF_PAPER_W
   );
   if (!id || !engine.alive || getCurrentBoardId() !== boardId) return id;
   try {
