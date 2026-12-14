@@ -4,6 +4,27 @@
 
 ## Unreleased
 
+## 0.17.54
+
+### PDF documents (v1): own library, import, annotate, export
+
+- Home has a Boards / PDF switch above the team tabs, so endless boards
+  and paginated documents never mix in one list. The choice persists in
+  `review-library`, and Recent, teams, counts, and the back banner all
+  follow the active section.
+- Boards carry an optional `kind: 'pdf'` (old records keep working as
+  boards). New PDFs start from one blank A4 page, Import PDF turns every
+  page of the file into a locked paper sheet on its own board page, and
+  dropping a PDF onto a PDF board appends pages the same way. Clones keep
+  the kind; Home rows and the board file island show a small PDF badge.
+- Every PDF board page holds exactly one locked `doc` paper sheet, so all
+  board tools, undo, settings, and P2P sync work unchanged. PDF boards
+  always open on white paper for the viewer (synced meta untouched —
+  leaving restores the previous paper). The file island gains an
+  Export PDF button that renders each page region and binds the sheets
+  back into one multi-page PDF locally via the dependency-free
+  `jpegsToPdf` builder.
+
 ## 0.17.53
 
 ### Far guides are back, drag stays fast

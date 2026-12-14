@@ -4,6 +4,9 @@ import {
   listBoards,
   listTeams,
   createBoard,
+  createPdfBoard,
+  boardKind,
+  type BoardKind,
   deleteBoardData,
   createTeam,
   deleteTeam,
@@ -21,6 +24,7 @@ import {
   boardStorageKind,
   onBoardsChanged,
 } from '../core/boards';
+import { stagePdfBlank, stagePdfFile } from '../core/pdfBoard';
 import type { BoardMeta, Team } from '../core/boards';
 import { estimateBoardBytes, formatBoardWeight, listBoardDbNames, deleteBoardDatabase } from '../core/boardSize';
 import { cloneBoard } from '../core/boardClone';
@@ -138,6 +142,24 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
   const [teams, setTeams] = useState<Team[]>(() => listTeams());
   const [boards, setBoards] = useState<BoardMeta[]>(() => listBoards());
   const [recent, setRecent] = useState<BoardMeta[]>(() => listRecentBoards());
+  const [library, setLibrary] = useState<BoardKind>(() => {
+    try {
+      return localStorage.getItem('review-library') === 'pdf' ? 'pdf' : 'board';
+    } catch {
+      return 'board';
+    }
+  });
+  const switchLibrary = (next: BoardKind) => {
+    setLibrary(next);
+    try {
+      localStorage.setItem('review-library', next);
+    } catch {
+      /* ignore */
+    }
+  };
+  // Library splits boards and PDFs so the two lists never mix.
+  const libraryBoards = boards.filter((b) => boardKind(b) === library);
+  const libraryRecent = recent.filter((b) => boardKind(b) === library);
   const [backDismissedSeq, setBackDismissedSeq] = useState<number | null>(() => {
     try {
       const raw = localStorage.getItem('review-back-dismissed');
@@ -149,7 +171,7 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
   });
   // Centered "back to the board I came from" banner; × hides it until the
   // next board open (seq-based, so reopening the same board re-arms it).
-  const backBoard = recent[0] && visitSeq() !== backDismissedSeq ? recent[0] : null;
+  const backBoard = libraryRecent[0] && visitSeq() !== backDismissedSeq ? libraryRecent[0] : null;
   const dismissBackBoard = () => {
     const seq = visitSeq();
     try {
@@ -319,11 +341,17 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
   // ponytail: 'recent' is a pseudo-team — same board list, own + guest boards in visit order.
   const filtered =
     activeTeam === 'recent'
-      ? recent
-      : boards.filter((b) => b.teamId === activeTeam && isOwnBoard(b)).sort((a, b) => b.updatedAt - a.updatedAt);
+      ? libraryRecent
+      : libraryBoards.filter((b) => b.teamId === activeTeam && isOwnBoard(b)).sort((a, b) => b.updatedAt - a.updatedAt);
 
   const handleCreateBoard = () => {
     const b = createBoard(t(locale, 'newBoard'), activeTeam === 'recent' ? 'default' : activeTeam);
+    navigateThemed(navigate, boardUrl(b.id));
+  };
+
+  const handleCreatePdf = () => {
+    const b = createPdfBoard(t(locale, 'newPdfBoard'), activeTeam === 'recent' ? 'default' : activeTeam);
+    stagePdfBlank(b.id);
     navigateThemed(navigate, boardUrl(b.id));
   };
 
@@ -428,6 +456,7 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
   };
 
   const importRef = useRef<HTMLInputElement>(null);
+  const pdfImportRef = useRef<HTMLInputElement>(null);
   const handleExportBoard = async (id: string) => {
     const res = await exportBoardFile(id);
     showCopyToast(res === 'ok' ? t(locale, 'shareCopied') : res === 'too_large' ? t(locale, 'exportTooLarge') : t(locale, 'error'));
@@ -449,6 +478,15 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
     } else {
       showCopyToast(t(locale, importErrorI18nKey(res.error)));
     }
+  };
+
+  const handlePdfImportPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const b = createPdfBoard(file.name.replace(/\.pdf$/i, '') || t(locale, 'newPdfBoard'), activeTeam === 'recent' ? 'default' : activeTeam);
+    stagePdfFile(b.id, file);
+    navigateThemed(navigate, boardUrl(b.id));
   };
 
   const localeTag = readLocale();
@@ -473,7 +511,7 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
   }, [openMenuId]);
 
   const activeTeamMeta = activeTeam === 'recent' ? null : teams.find((tm) => tm.id === activeTeam) ?? null;
-  const teamCount = (id: string) => boards.filter((b) => b.teamId === id && isOwnBoard(b)).length;
+  const teamCount = (id: string) => libraryBoards.filter((b) => b.teamId === id && isOwnBoard(b)).length;
 
   const renderMenu = (key: string, items: React.ReactNode) => (
     <span className="board-row-menu-wrap">
@@ -588,6 +626,26 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
         ) : null}
         <div className="home-hero">
           <h1 className="home-h1">{t(locale, 'boardsTitle')}</h1>
+          <div className="home-library" role="tablist" aria-label={t(locale, 'boardsTitle')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={library === 'board'}
+              className={`home-tab${library === 'board' ? ' on' : ''}`}
+              onClick={() => switchLibrary('board')}
+            >
+              {t(locale, 'libraryBoards')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={library === 'pdf'}
+              className={`home-tab${library === 'pdf' ? ' on' : ''}`}
+              onClick={() => switchLibrary('pdf')}
+            >
+              {t(locale, 'libraryPdf')}
+            </button>
+          </div>
         </div>
 
         <p className="home-join-title">{t(locale, 'joinTitle')}</p>
@@ -797,7 +855,14 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
                         className="home-inline-input"
                       />
                     ) : (
-                      <span className="board-name-text">{b.name}</span>
+                      <span className="board-name-text">
+                        {b.name}
+                        {boardKind(b) === 'pdf' ? (
+                          <span className="pdf-tag" title={t(locale, 'pdfBadge')}>
+                            {t(locale, 'pdfBadge')}
+                          </span>
+                        ) : null}
+                      </span>
                     )}
                     <span className="board-meta-line">
                       <span title={new Date(b.updatedAt).toLocaleString(localeTag)}>{relativeTime(b.updatedAt, localeTag)}</span>
@@ -868,12 +933,32 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
           </ul>
         ) : (
           <div className="home-empty">
-            <p>{t(locale, activeTeam === 'recent' ? 'recentEmpty' : 'noBoards')}</p>
+            <p>
+              {library === 'pdf'
+                ? t(locale, activeTeam === 'recent' ? 'recentPdfEmpty' : 'noPdfBoards')
+                : t(locale, activeTeam === 'recent' ? 'recentEmpty' : 'noBoards')}
+            </p>
             {activeTeam !== 'recent' && (
-              <button type="button" className="home-btn home-btn-primary" onClick={handleCreateBoard}>
-                <Icon name="plus" size={16} />
-                {t(locale, 'newBoard')}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="home-btn home-btn-primary"
+                  onClick={library === 'pdf' ? handleCreatePdf : handleCreateBoard}
+                >
+                  <Icon name="plus" size={16} />
+                  {t(locale, library === 'pdf' ? 'newPdfBoard' : 'newBoard')}
+                </button>
+                {library === 'pdf' ? (
+                  <button
+                    type="button"
+                    className="home-btn"
+                    onClick={() => pdfImportRef.current?.click()}
+                  >
+                    <Icon name="upload" size={16} />
+                    <span className="home-btn-label">{t(locale, 'importPdf')}</span>
+                  </button>
+                ) : null}
+              </>
             )}
           </div>
         )}
@@ -887,18 +972,42 @@ export function Home({ locale: localeProp }: { locale: LocaleId }) {
             aria-label={t(locale, 'importBoardAction')}
             onChange={handleImportPick}
           />
+          <input
+            ref={pdfImportRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            className="visually-hidden"
+            aria-label={t(locale, 'importPdf')}
+            onChange={handlePdfImportPick}
+          />
+          {library === 'pdf' ? (
+            <button
+              type="button"
+              className="home-btn"
+              title={t(locale, 'importPdf')}
+              onClick={() => pdfImportRef.current?.click()}
+            >
+              <Icon name="upload" size={16} />
+              <span className="home-btn-label">{t(locale, 'importPdf')}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="home-btn"
+              title={t(locale, 'importBoardHint')}
+              onClick={() => importRef.current?.click()}
+            >
+              <Icon name="upload" size={16} />
+              <span className="home-btn-label">{t(locale, 'importBoard')}</span>
+            </button>
+          )}
           <button
             type="button"
-            className="home-btn"
-            title={t(locale, 'importBoardHint')}
-            onClick={() => importRef.current?.click()}
+            className="home-btn home-btn-primary"
+            onClick={library === 'pdf' ? handleCreatePdf : handleCreateBoard}
           >
-            <Icon name="upload" size={16} />
-            <span className="home-btn-label">{t(locale, 'importBoard')}</span>
-          </button>
-          <button type="button" className="home-btn home-btn-primary" onClick={handleCreateBoard}>
             <Icon name="plus" size={16} />
-            {t(locale, 'newBoard')}
+            {t(locale, library === 'pdf' ? 'newPdfBoard' : 'newBoard')}
           </button>
           <button
             type="button"

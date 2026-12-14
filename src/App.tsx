@@ -65,7 +65,7 @@ import { formatBoardWeight } from './core/boardSize';
 import { boardHadRemoteCollaborators } from './core/compactGuard';
 import { readPrefs, writePrefs, onPrefsChange } from './core/prefs';
 import { onSettingsChange, settings } from './core/settings';
-import { getBoard, saveBoardLocally, isBoardPersistedLocally, isOwnBoard, boardUrl, recordBoardVisit } from './core/boards';
+import { getBoard, saveBoardLocally, isBoardPersistedLocally, isOwnBoard, boardUrl, recordBoardVisit, boardKind } from './core/boards';
 import { cloneBoard } from './core/boardClone';
 import { exportBoardFile, importBoardFile, importErrorI18nKey } from './core/boardShare';
 import {
@@ -77,6 +77,7 @@ import {
   usesLocalBoardName,
 } from './core/boardTitle';
 import { fileToDocPages } from './core/docImport';
+import { addBlankPdfPage, exportPdfBoard, importPdfFile, takeStagedPdf } from './core/pdfBoard';
 import { readChromeTheme, type ChromeThemeId } from './core/chromeTheme';
 import { applyLocale, readLocale, type LocaleId } from './core/locale';
 import { loadUser, onUserChange, saveUser } from './core/user';
@@ -276,6 +277,27 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const zoomCollapsedRef = useRef(false);
   const syncWasOnline = useRef(false);
   useEffect(() => {
+    if (boardMeta?.kind !== 'pdf') return;
+    // A PDF document is always on white paper for this client. The synced
+    // board meta is untouched — leaving restores the previous paper, so
+    // endless boards never notice the detour.
+    let prev: string | null = null;
+    try {
+      prev = readPrefs().paperBg;
+    } catch {
+      prev = null;
+    }
+    writePrefs({ paperBg: '#ffffff' });
+    setBg('#ffffff');
+    return () => {
+      try {
+        writePrefs({ paperBg: prev });
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [boardId, boardMeta?.kind]);
+  useEffect(() => {
     const m = getBoard(boardId);
     if (m) setBoardTitle(displayBoardTitle(m, metaTitle(), m.name));
     setBoardOwnerId(metaOwnerId());
@@ -474,6 +496,27 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     const isPdf = name.endsWith('.pdf') || file.type === 'application/pdf';
     const isTxt =
       name.endsWith('.txt') || file.type === 'text/plain' || file.type.startsWith('text/');
+    // PDF documents grow page by page — a dropped PDF appends paper sheets
+    // instead of landing as a single floating picture.
+    // NOTE: handleFile declares its own `boardId` below, so read the current
+    // board id directly here (TDZ would bite on the bare name).
+    if (isPdf && boardKind(getBoard(getCurrentBoardId() ?? '')) === 'pdf') {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const locale = readLocale();
+      const liveBoard = getCurrentBoardId();
+      void importPdfFile(eng, file)
+        .then(({ added, truncated }) => {
+          if (getCurrentBoardId() !== liveBoard) return;
+          if (!added) pushError(t(locale, 'pdfImportFailed'));
+          else if (truncated) pushError(t(locale, 'docTruncated'));
+        })
+        .catch(() => {
+          if (getCurrentBoardId() !== liveBoard) return;
+          pushError(t(locale, 'pdfImportFailed'));
+        });
+      return;
+    }
     if (!isPdf && !isTxt) {
       pushError(t(readLocale(), 'docFailed'));
       return;
@@ -805,6 +848,28 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     };
     bindChrome();
     const offBoardReady = onBoardReady(reload);
+    // PDF library handoff: a staged blank page or file import lands once.
+    // The board is fresh, so placement runs before any synced content arrives.
+    if (boardKind(getBoard(boardId)) === 'pdf') {
+      const stagedInit = takeStagedPdf(boardId);
+      if (stagedInit?.kind === 'blank') {
+        void addBlankPdfPage(engine).catch(() => {});
+      } else if (stagedInit?.kind === 'file') {
+        const stagedFile = stagedInit.file;
+        const importLocale = readLocale();
+        const liveBoard = getCurrentBoardId();
+        void importPdfFile(engine, stagedFile)
+          .then(({ added, truncated }) => {
+            if (getCurrentBoardId() !== liveBoard) return;
+            if (!added) pushError(t(importLocale, 'pdfImportFailed'));
+            else if (truncated) pushError(t(importLocale, 'docTruncated'));
+          })
+          .catch(() => {
+            if (getCurrentBoardId() !== liveBoard) return;
+            pushError(t(importLocale, 'pdfImportFailed'));
+          });
+      }
+    }
     if ((persistence as unknown as { synced?: boolean } | null)?.synced) reload();
     const offCameraPage = onActivePageChange(onCameraPageChange);
     const offSettings = onSettingsChange(() => {
@@ -1363,6 +1428,11 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
               {t(locale, 'foreignBoard')}
             </span>
           ) : null}
+          {boardMeta?.kind === 'pdf' ? (
+            <span className="pdf-tag" title={t(locale, 'pdfBadge')}>
+              {t(locale, 'pdfBadge')}
+            </span>
+          ) : null}
           <div className="island-sep" />
           <PageBar locale={locale} />
           <div className="island-sep" />
@@ -1476,6 +1546,28 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
           >
             <Icon name="download" />
           </button>
+          {boardMeta?.kind === 'pdf' ? (
+            <button
+              type="button"
+              className="icon-btn"
+              data-commit-edit
+              title={t(locale, 'exportPdf')}
+              aria-label={t(locale, 'exportPdf')}
+              onClick={() => {
+                commitOpenEditors();
+                const eng = engineRef.current;
+                if (!eng) return;
+                const name = boardTitle || 'document';
+                void exportPdfBoard(eng, name).then((r) => {
+                  if (!r.ok) pushError(t(readLocale(), 'pdfExportFailed'));
+                }).catch(() => {
+                  pushError(t(readLocale(), 'pdfExportFailed'));
+                });
+              }}
+            >
+              <Icon name="file" />
+            </button>
+          ) : null}
           {ephemeral && (
             <>
               <div className="island-sep" />

@@ -775,28 +775,40 @@ export function shapesToSvg(
 
 /** Build a one-page PDF that embeds a JPEG (DCT) image. No external deps. */
 export function jpegToPdf(jpeg: Uint8Array, width: number, height: number): Uint8Array {
+  return jpegsToPdf([{ jpeg, width, height }]);
+}
+
+/** Build a multi-page PDF, one full-bleed JPEG per page. No external deps. */
+export function jpegsToPdf(pages: Array<{ jpeg: Uint8Array; width: number; height: number }>): Uint8Array {
   const encoder = new TextEncoder();
   const objects: string[] = [];
   const add = (body: string) => {
     objects.push(body);
     return objects.length;
   };
-  const imgObj = add(
-    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`
-  );
-  // stream bytes appended later
-  const contentStream = `q ${width} 0 0 ${height} 0 0 cm /Im0 Do Q\n`;
-  const contents = add(
-    `<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream`
-  );
-  const resources = add(`<< /ProcSet [/PDF /ImageC] /XObject << /Im0 ${imgObj} 0 R >> >>`);
-  const page = add(
-    `<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${contents} 0 R /Resources ${resources} 0 R >>`
-  );
-  const pages = add(`<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`);
-  // fix parent ref in page
-  objects[page - 1] = objects[page - 1].replace('/Parent 0 0 R', `/Parent ${pages} 0 R`);
-  const catalog = add(`<< /Type /Catalog /Pages ${pages} 0 R >>`);
+  const kids: number[] = [];
+  const streams: Uint8Array[] = [];
+  for (const [i, p] of pages.entries()) {
+    const imgObj = add(
+      `<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`
+    );
+    streams[imgObj] = p.jpeg;
+    const contentStream = `q ${p.width} 0 0 ${p.height} 0 0 cm /Im${i} Do Q\n`;
+    const contents = add(
+      `<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream`
+    );
+    const resources = add(`<< /ProcSet [/PDF /ImageC] /XObject << /Im${i} ${imgObj} 0 R >> >>`);
+    const page = add(
+      `<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${p.width} ${p.height}] /Contents ${contents} 0 R /Resources ${resources} 0 R >>`
+    );
+    kids.push(page);
+  }
+  const pagesObj = add(`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`);
+  // fix parent ref in every page
+  for (const k of kids) {
+    objects[k - 1] = objects[k - 1].replace('/Parent 0 0 R', `/Parent ${pagesObj} 0 R`);
+  }
+  const catalog = add(`<< /Type /Catalog /Pages ${pagesObj} 0 R >>`);
 
   const chunks: Uint8Array[] = [];
   const pushStr = (s: string) => chunks.push(encoder.encode(s));
@@ -806,13 +818,14 @@ export function jpegToPdf(jpeg: Uint8Array, width: number, height: number): Uint
   for (let i = 0; i < objects.length; i++) {
     offsets.push(offset);
     const id = i + 1;
-    if (id === imgObj) {
+    const streamBytes = streams[id];
+    if (streamBytes) {
       const head = `${id} 0 obj\n${objects[i]}`;
       pushStr(head);
       offset += encoder.encode(head).length;
-      chunks.push(jpeg);
-      offset += jpeg.length;
-      // Stream length is jpeg.length — do not prefix endstream with a newline.
+      chunks.push(streamBytes);
+      offset += streamBytes.length;
+      // Stream length is the jpeg length — do not prefix endstream with a newline.
       pushStr('endstream\nendobj\n');
       offset += encoder.encode('endstream\nendobj\n').length;
     } else {

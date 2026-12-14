@@ -12,6 +12,9 @@ export interface Team {
 
 export type BoardStatus = 'local' | 'shared' | 'remote';
 
+/** Library section: endless boards vs paginated PDF documents. Defaults to boards. */
+export type BoardKind = 'board' | 'pdf';
+
 /** Where board content lives on this device. */
 export type BoardStorageKind = 'onDevice' | 'sessionOnly';
 
@@ -24,6 +27,8 @@ export interface BoardMeta {
   status: BoardStatus;
   /** Explicit local keep for a remote board (save board). */
   savedLocally?: boolean;
+  /** Boards live on the endless canvas, pdfs are paginated documents. */
+  kind?: BoardKind;
 }
 
 const TEAMS_KEY = 'review-teams';
@@ -60,6 +65,7 @@ function parseBoard(raw: unknown): BoardMeta | null {
     updatedAt: typeof b.updatedAt === 'number' ? b.updatedAt : Date.now(),
     status: isBoardStatus(b.status) ? b.status : 'local',
     savedLocally: b.savedLocally === true ? true : undefined,
+    kind: b.kind === 'pdf' ? 'pdf' : undefined,
   };
 }
 
@@ -210,7 +216,7 @@ export function flushBoardUpdated(): void {
   if (pending) touchBoard(pending);
 }
 
-export function createBoard(name: string, teamId = 'default', status: BoardStatus = 'local'): BoardMeta {
+export function createBoard(name: string, teamId = 'default', status: BoardStatus = 'local', kind: BoardKind = 'board'): BoardMeta {
   const teams = listTeams();
   if (!teams.find((team) => team.id === teamId)) teamId = 'default';
   const b: BoardMeta = {
@@ -220,11 +226,26 @@ export function createBoard(name: string, teamId = 'default', status: BoardStatu
     createdAt: Date.now(),
     updatedAt: Date.now(),
     status,
+    kind: kind === 'pdf' ? 'pdf' : undefined,
   };
   const boards = readBoards();
   boards.push(b);
   writeBoards(boards);
   return b;
+}
+
+/** Library filter: 'board' is the endless canvas, 'pdf' is a paginated document. */
+export function boardKind(meta: BoardMeta | undefined): BoardKind {
+  return meta?.kind === 'pdf' ? 'pdf' : 'board';
+}
+
+export function isPdfBoard(meta: BoardMeta | undefined): boolean {
+  return boardKind(meta) === 'pdf';
+}
+
+/** Create an empty PDF document (same storage, own library section). */
+export function createPdfBoard(name: string, teamId = 'default', status: BoardStatus = 'local'): BoardMeta {
+  return createBoard(name, teamId, status, 'pdf');
 }
 
 /** Add a board record restored from elsewhere (desktop board files). No-op if the id exists. */

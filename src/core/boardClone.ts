@@ -13,7 +13,8 @@ export async function cloneBoard(sourceId: string): Promise<BoardMeta | null> {
   const copy = createBoard(
     `${src.name} (${t(locale, 'duplicateBoard')})`,
     src.teamId,
-    src.status === 'remote' ? 'local' : src.status
+    src.status === 'remote' ? 'local' : src.status,
+    src.kind === 'pdf' ? 'pdf' : 'board'
   );
   try {
     await writeUpdateToBoard(copy.id, loaded.update, stripCopiedIdentity);
