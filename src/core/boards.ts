@@ -226,7 +226,7 @@ export function createBoard(name: string, teamId = 'default', status: BoardStatu
     createdAt: Date.now(),
     updatedAt: Date.now(),
     status,
-    kind: kind === 'pdf' ? 'pdf' : undefined,
+    kind: kind === 'pdf' ? ('pdf' as BoardKind) : undefined,
   };
   const boards = readBoards();
   boards.push(b);
@@ -258,6 +258,16 @@ export function importBoardMeta(meta: BoardMeta): void {
 
 export function renameBoard(id: string, name: string): void {
   const boards = readBoards().map((b) => (b.id === id ? { ...b, name: name.trim() || b.name, updatedAt: Date.now() } : b));
+  writeBoards(boards);
+}
+
+/** Persist the board kind locally (e.g. stamping a guest PDF spotted via synced meta). */
+export function setBoardKind(id: string, kind: BoardKind): void {
+  const boards = readBoards().map((b) =>
+    b.id === id
+      ? { ...b, kind: (kind === 'pdf' ? 'pdf' : undefined) as BoardKind | undefined, updatedAt: Date.now() }
+      : b
+  );
   writeBoards(boards);
 }
 

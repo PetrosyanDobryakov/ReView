@@ -13,7 +13,7 @@ import {
   removeShapes,
   setCurrentPage,
 } from './store';
-import { docPageCount, docPageUrl, getImage, type ShapeBox, type ShapeView } from './shapes';
+import { docPageCount, docPageUrl, getImage, type ShapeView } from './shapes';
 import { jpegsToPdf } from './exportVector';
 
 /**
@@ -293,12 +293,6 @@ function findPaper(engine: Engine): ShapeView | null {
   return best;
 }
 
-function paperBox(engine: Engine): ShapeBox | null {
-  const paper = findPaper(engine);
-  if (paper) return { x: paper.x, y: paper.y, w: paper.w, h: paper.h };
-  return engine.contentBox();
-}
-
 /** Best-effort decode wait so exports never catch a half-loaded paper image. */
 async function warmPaperImage(engine: Engine): Promise<void> {
   try {
@@ -388,14 +382,31 @@ export async function exportPdfBoard(engine: Engine, boardName: string): Promise
           continue;
         }
         await warmPaperImage(engine);
-        const box = paperBox(engine);
+        const paper = findPaper(engine);
+        const box = paper
+          ? { x: paper.x, y: paper.y, w: paper.w, h: paper.h }
+          : engine.contentBox();
         if (!box) {
           skipped += 1;
           continue;
         }
+        // Render at the paper raster's native pixels (never upscale mush):
+        // a 3x-imported sheet exports ~1:1, older 2x sheets at their own size.
+        let scale = 3;
+        try {
+          if (paper) {
+            const url = docPageUrl(paper, 0);
+            const img = url ? getImage(url) : null;
+            if (img && img.naturalWidth > 0 && box.w > 0) {
+              scale = Math.min(4, Math.max(2, img.naturalWidth / box.w));
+            }
+          }
+        } catch {
+          /* fall back to scale 3 */
+        }
         const result = await engine.exportPdf(box, {
-          scale: 3,
-          quality: 0.9,
+          scale,
+          quality: 0.95,
           background: '#ffffff',
         });
         if (!result) {

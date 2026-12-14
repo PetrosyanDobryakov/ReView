@@ -10,7 +10,7 @@ export class Camera {
   x = 0;
   y = 0;
   zoom = 1;
-  readonly minZoom = 0.1;
+  minZoom = 0.1;
   /** Upper zoom bound; document mode raises it for deep handwriting zoom. */
   maxZoom = 4;
   instant = false;

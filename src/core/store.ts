@@ -826,6 +826,17 @@ export function metaBg(): string {
   return PAPER_MIGRATE[bg] ?? bg;
 }
 
+/** Synced board kind ('pdf' for documents). Guests read this — local
+ *  BoardMeta.kind never leaves the device, so a shared PDF would otherwise
+ *  open as an endless board for everyone else. */
+export function metaKind(): 'pdf' | null {
+  try {
+    return meta.get('kind') === 'pdf' ? 'pdf' : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Paper color for this client. Local prefs override synced meta so collaborators
  * can keep different papers on the same board.

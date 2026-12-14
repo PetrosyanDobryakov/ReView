@@ -1055,8 +1055,10 @@ export class Engine {
     this.linkHoverUrl = null;
     this.downClient = null;
     // Small default strokes feel huge on a 560-unit sheet; the document
-    // paper is wider and the zoom ceiling rises with it.
+    // paper is wider and the zoom ceiling rises with it, while zoom-out
+    // stops at the sheet instead of shrinking it to a dot.
     this.camera.maxZoom = on ? 12 : 4;
+    this.camera.minZoom = on ? 0.5 : 0.1;
     if (on) this.refreshDocClip();
     else this.docClip = null;
     this.dirty = true;

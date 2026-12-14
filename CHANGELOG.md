@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+## 0.17.59
+
+### Guests see PDFs as documents, export at raster-native resolution
+
+- The real friend bug: board kind lived only in local storage, so a guest
+  opening a shared PDF got an endless dark board — wrong inks, no pager,
+  no export button, single-page downloads. Owners now publish `kind: pdf`
+  into synced meta; guests flip into document mode (white paper, pager,
+  full export) as soon as it arrives and stamp their local record so the
+  library stays split. Ink adaptation itself was correct — it was just
+  adapting to the wrong paper.
+- Export renders at the paper raster's native pixels with quality 0.95
+  instead of a fixed scale, so saved PDFs stop looking compressed.
+- Document zoom-out now stops at the sheet instead of shrinking it away.
+
 ## 0.17.58
 
 ### Bigger sheet, deeper zoom, link cursor

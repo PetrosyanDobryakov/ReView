@@ -44,6 +44,7 @@ import {
   listPages,
   setCurrentPage,
   addPage,
+  metaKind,
   currentPageId,
   getCurrentBoardId,
   iOwnBoard,
@@ -69,7 +70,7 @@ import { formatBoardWeight } from './core/boardSize';
 import { boardHadRemoteCollaborators } from './core/compactGuard';
 import { readPrefs, writePrefs, onPrefsChange } from './core/prefs';
 import { onSettingsChange, settings } from './core/settings';
-import { getBoard, saveBoardLocally, isBoardPersistedLocally, isOwnBoard, boardUrl, recordBoardVisit, boardKind } from './core/boards';
+import { getBoard, saveBoardLocally, isBoardPersistedLocally, isOwnBoard, boardUrl, recordBoardVisit, boardKind, setBoardKind } from './core/boards';
 import { cloneBoard } from './core/boardClone';
 import { exportBoardFile, importBoardFile, importErrorI18nKey } from './core/boardShare';
 import {
@@ -346,6 +347,9 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const [hostOffline, setHostOffline] = useState(false);
   /** PDF text-select mode: the paper shows real selectable text, tools pause. */
   const [pdfTextSelect, setPdfTextSelect] = useState(false);
+  /** Synced board kind: guests read 'pdf' from Y meta (local records never sync). */
+  const [remotePdf, setRemotePdf] = useState(false);
+  const isPdfBoard = boardKind(boardMeta) === 'pdf' || remotePdf;
   // ponytail: UI-hide is session-only — H toggles, board switch/reload restores
   const [uiHidden, setUiHidden] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
@@ -357,7 +361,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const zoomCollapsedRef = useRef(false);
   const syncWasOnline = useRef(false);
   useEffect(() => {
-    if (boardMeta?.kind !== 'pdf') return;
+    if (!isPdfBoard) return;
     // A PDF document is always on white paper for this client. The synced
     // board meta is untouched — leaving restores the previous paper, so
     // endless boards never notice the detour.
@@ -376,7 +380,12 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
         /* ignore */
       }
     };
-  }, [boardId, boardMeta?.kind]);
+  }, [boardId, isPdfBoard]);
+
+  // Late peer sync can reveal a PDF after mount (guests): flip doc mode then.
+  useEffect(() => {
+    engineRef.current?.setDocMode(isPdfBoard);
+  }, [isPdfBoard]);
   useEffect(() => {
     const m = getBoard(boardId);
     if (m) setBoardTitle(displayBoardTitle(m, metaTitle(), m.name));
@@ -596,7 +605,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     // instead of landing as a single floating picture.
     // NOTE: handleFile declares its own `boardId` below, so read the current
     // board id directly here (TDZ would bite on the bare name).
-    if (isPdf && boardKind(getBoard(getCurrentBoardId() ?? '')) === 'pdf') {
+    if (isPdf && (boardKind(getBoard(getCurrentBoardId() ?? '')) === 'pdf' || metaKind() === 'pdf')) {
       const eng = engineRef.current;
       if (!eng) return;
       const locale = readLocale();
@@ -752,7 +761,17 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     if (!canvas) return;
     const engine = new Engine(canvas);
     engineRef.current = engine;
-    engine.setDocMode(boardKind(getBoard(boardId)) === 'pdf');
+    const localPdf = boardKind(getBoard(boardId)) === 'pdf';
+    engine.setDocMode(localPdf || metaKind() === 'pdf');
+    // Owners publish the kind into synced meta so guests open a document,
+    // not an endless board (local BoardMeta never leaves the device).
+    if (localPdf && metaKind() !== 'pdf') {
+      try {
+        setMeta({ kind: 'pdf' });
+      } catch {
+        /* sync is best-effort */
+      }
+    }
     engine.events.onSelection = (ids) => {
       setSelectionCount(ids.length);
       setSelectionRevision((n) => n + 1);
@@ -882,6 +901,16 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
       // Paper is local once chosen; until then follow synced meta.
       if (readPrefs().paperBg == null) setBg(metaBg());
       setGridOn(metaGrid());
+      // The synced kind is how guests learn this is a document.
+      const kindPdf = metaKind() === 'pdf';
+      setRemotePdf(kindPdf);
+      if (kindPdf && boardKind(getBoard(boardId)) !== 'pdf') {
+        try {
+          setBoardKind(boardId, 'pdf');
+        } catch {
+          /* library filter is best-effort */
+        }
+      }
       const m = getBoard(boardId);
       const ownerId = metaOwnerId();
       setBoardOwnerId(ownerId);
@@ -945,13 +974,16 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     };
     bindChrome();
     const offBoardReady = onBoardReady(reload);
-    // PDF library handoff: heal pre-fix stacked pages, then land staged init.
+    // PDF library handoff: heal pre-fix stacked pages (owner only — shapes
+    // sync, so one healer is enough), then land staged init.
     // The board is fresh, so placement runs before any synced content arrives.
-    if (boardKind(getBoard(boardId)) === 'pdf') {
-      try {
-        healStackedPapers(engine);
-      } catch {
-        /* a stacked board still opens — heal is best-effort */
+    if (localPdf) {
+      if (iOwnBoard()) {
+        try {
+          healStackedPapers(engine);
+        } catch {
+          /* a stacked board still opens — heal is best-effort */
+        }
       }
       const stagedInit = takeStagedPdf(boardId);
       if (stagedInit?.kind === 'blank') {
@@ -1216,7 +1248,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
         typeExtras.push({ label: t(locale, 'ctxCsv'), run: () => e?.exportCsvSelection() });
       }
       if (menuView.type === 'doc') {
-        if (boardKind(getBoard(boardId)) === 'pdf') {
+        if (isPdfBoard) {
           // On a PDF board the paper is one page of a document — export the
           // whole thing with annotations, not the lone paper sheet.
           typeExtras.push({
@@ -1495,14 +1527,14 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
           {t(locale, 'showUi')}
         </div>
       )}
-      {boardMeta?.kind === 'pdf' ? (
+      {isPdfBoard ? (
         <PdfPager
           locale={locale}
           textSelect={pdfTextSelect}
           onToggleTextSelect={() => setPdfTextSelect((v) => !v)}
         />
       ) : null}
-      {boardMeta?.kind === 'pdf' && pdfTextSelect && engineRef.current
+      {isPdfBoard && pdfTextSelect && engineRef.current
         ? (() => {
             const eng = engineRef.current!;
             const paper = findPaperShape(eng);
@@ -1561,13 +1593,13 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
               {t(locale, 'foreignBoard')}
             </span>
           ) : null}
-          {boardMeta?.kind === 'pdf' ? (
+          {isPdfBoard ? (
             <span className="pdf-tag" title={t(locale, 'pdfBadge')}>
               {t(locale, 'pdfBadge')}
             </span>
           ) : null}
           <div className="island-sep" />
-          <PageBar locale={locale} onAddPage={boardMeta?.kind === 'pdf' ? handlePdfAddPage : undefined} />
+          <PageBar locale={locale} onAddPage={isPdfBoard ? handlePdfAddPage : undefined} />
           <div className="island-sep" />
           <button
             type="button"
@@ -1666,7 +1698,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
             )}
             <div className="island-sep" />
           </span>
-          {boardMeta?.kind === 'pdf' ? (
+          {isPdfBoard ? (
             <button
               type="button"
               className="icon-btn"
