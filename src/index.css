@@ -2550,6 +2550,50 @@ button.brand {
   margin-left: 8px;
   vertical-align: 1px;
 }
+/* PDF document pager: ‹ N / M › floating island, bottom-right of the canvas. */
+.pdf-pager {
+  position: fixed;
+  right: 12px;
+  bottom: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+}
+.pdf-pager-label {
+  min-width: 64px;
+  text-align: center;
+  font-size: var(--chrome-type-label);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--chrome-text);
+  user-select: none;
+}
+/* Inline emoji palette inside the style island (text tools). */
+.emoji-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 264px;
+  padding: 2px;
+}
+.emoji-cell {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  line-height: 1;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.emoji-cell:hover {
+  background: var(--chrome-panel-2);
+}
 .home-library {
   display: flex;
   align-items: center;

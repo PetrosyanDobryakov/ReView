@@ -39,7 +39,7 @@ import {
   COLORS,
 } from './shapes';
 import { shapeRotation, rotatedAabb } from './transform';
-import { parseStoredRich, wrapRichLines, type RichSpan, type RichStyle } from './richText';
+import { parseStoredRich, layoutRichLines, type RichSpan, type RichStyle } from './richText';
 import { renderFormula } from './formula';
 import { measureMixedWidth, measureTextWidth, splitMixedRuns, wrapLinesByWidth } from './textLayout';
 
@@ -184,18 +184,21 @@ function layoutTextLines(
   spans: RichSpan[],
   maxWidth: number,
   fontSize: number
-): { pieces: RichSpan[]; width: number }[] {
+): { pieces: RichSpan[]; width: number; indent: number }[] {
   const measureRun = (run: RichSpan) => measureStyled(run.text, fontSize, run);
-  const wrapped = wrapRichLines(spans, Math.max(8, maxWidth), measureRun);
-  return wrapped.map((pieces) => {
+  return layoutRichLines(spans, Math.max(8, maxWidth), measureRun, fontSize).map((line) => {
     let width = 0;
-    for (const p of pieces) width += measureRun(p);
-    return { pieces, width };
+    for (const p of line.pieces) width += measureRun(p);
+    const pieces = line.marker
+      ? [{ text: `${line.marker} ` }, ...line.pieces]
+      : line.pieces;
+    if (line.marker) width += measureRun({ text: `${line.marker} ` });
+    return { pieces, width, indent: line.indent };
   });
 }
 
 function emitLaidOutLines(
-  lines: { pieces: RichSpan[]; width: number }[],
+  lines: { pieces: RichSpan[]; width: number; indent?: number }[],
   boxX: number,
   boxW: number,
   startY: number,
@@ -210,8 +213,10 @@ function emitLaidOutLines(
   let y = startY;
   for (const line of lines) {
     if (maxBottom !== undefined && y > maxBottom) break;
+    const indent = line.indent ?? 0;
+    const avail = Math.max(8, boxW - indent);
     const x0 =
-      align === 'center' ? boxX + (boxW - line.width) / 2 : align === 'right' ? boxX + boxW - line.width : boxX;
+      align === 'center' ? boxX + indent + (avail - line.width) / 2 : align === 'right' ? boxX + indent + avail - line.width : boxX + indent;
     let x = x0;
     for (const piece of line.pieces) {
       const emitted = emitMixedLine(piece.text, x, y, fontSize, piece, ink, extra);

@@ -5,6 +5,10 @@ import { require2dContext } from './canvas2d';
 export const DOC_MAX_PAGES = 60;
 const PAGE_W = 1240;
 const PAGE_H = 1754;
+/** Import raster scale: paper sheets render at 2x so pen-thin annotations
+ *  and exports stay crisp on an A4 sheet. */
+const IMPORT_SCALE = 2;
+const IMPORT_JPEG_QUALITY = 0.88;
 
 export class DocImportTruncatedError extends Error {
   readonly pages: string[];
@@ -37,7 +41,7 @@ async function pdfPages(file: File): Promise<{ pages: string[]; truncated: boole
     for (let i = 1; i <= count; i++) {
       const page = await pdf.getPage(i);
       const viewport = page.getViewport({ scale: 1 });
-      const scale = Math.min(PAGE_W / viewport.width, PAGE_H / viewport.height);
+      const scale = Math.min(PAGE_W / viewport.width, PAGE_H / viewport.height) * IMPORT_SCALE;
       const vp = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(vp.width);
@@ -46,7 +50,7 @@ async function pdfPages(file: File): Promise<{ pages: string[]; truncated: boole
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      pages.push(canvas.toDataURL('image/jpeg', 0.82));
+      pages.push(canvas.toDataURL('image/jpeg', IMPORT_JPEG_QUALITY));
     }
     return { pages, truncated };
   } finally {

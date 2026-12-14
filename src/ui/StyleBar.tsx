@@ -21,6 +21,15 @@ import {
   type TextSettings,
 } from '../core/settings';
 import { patchShapes } from '../core/store';
+import {
+  parseStoredRich,
+  spansToHtml,
+  spansToPlain,
+  splitRichParagraphs,
+  type RichSpan,
+} from '../core/richText';
+
+const EMOJI_PALETTE = ['😀', '😁', '😂', '🤣', '😊', '😍', '😎', '🤔', '😮', '😴', '🥳', '😢', '😡', '👍', '👎', '👏', '🙏', '💪', '🔥', '⭐', '✅', '❌', '❓', '❗', '💡', '📌', '🎉', '❤️'];
 import { addCustomColor, PALETTE_HUES, readCustomColors, readPenSize, readPenSlots, removeCustomColor, writePenSize, writePenSlot } from '../core/penColors';
 import type { LocaleId } from '../core/locale';
 import type { EditTarget } from '../engine/Engine';
@@ -650,7 +659,107 @@ export function StyleBar({
     }
   };
 
-  // Pen slots when stroking pens, one color cell for every other target.
+  /** Lists: live execCommand while the overlay is open, content rewrite on selection. */
+  const toggleList = (kind: 'bullet' | 'ordered') => {
+    const editor = getTextEditor();
+    if (
+      editing &&
+      editor instanceof HTMLElement &&
+      textOverlayAllowsRich(editTarget ?? { type: 'text' })
+    ) {
+      editor.focus();
+      try {
+        document.execCommand(kind === 'bullet' ? 'insertUnorderedList' : 'insertOrderedList');
+      } catch {
+        /* unsupported — selection path below still works */
+      }
+      onSyncEditFormat?.(editor, editTarget?.color ?? text.color);
+      return;
+    }
+    if (editing || !textTargets.length) return;
+    const patches: Array<[string, Partial<ShapeView>]> = [];
+    const remeasure: string[] = [];
+    for (const v of textTargets) {
+      if (v.type === 'table') continue;
+      const spans = parseStoredRich(v.text, v.richHtml, {
+        bold: v.bold,
+        italic: v.italic,
+        underline: v.underline,
+        strike: v.strike,
+        highlight: v.highlight,
+        color: v.textColor,
+      });
+      const paras = splitRichParagraphs(spans);
+      const nonEmpty = paras.filter((p) => p.length > 0);
+      if (!nonEmpty.length) continue;
+      const allSet = nonEmpty.every((p) => p[0]?.list === kind);
+      const out: RichSpan[] = [];
+      paras.forEach((para, i) => {
+        if (i > 0) out.push({ text: '\n' });
+        if (!para.length) return;
+        const head = { ...para[0] };
+        if (allSet) {
+          delete head.list;
+          delete head.listDepth;
+        } else {
+          head.list = kind;
+          head.listDepth = 0;
+        }
+        out.push(head, ...para.slice(1));
+      });
+      patches.push([
+        v.id,
+        { text: spansToPlain(out), richHtml: spansToHtml(out) },
+      ]);
+      if (v.type === 'text') remeasure.push(v.id);
+    }
+    if (patches.length) {
+      patchShapes(patches);
+      onPatched();
+      if (remeasure.length) onRemeasureText(remeasure);
+    }
+  };
+
+  /** Emoji: straight into the open overlay (the stamp tool covers canvas emoji). */
+  const insertEmoji = (emoji: string) => {
+    const editor = getTextEditor();
+    if (!editing || !(editor instanceof HTMLElement)) return;
+    editor.focus();
+    try {
+      document.execCommand('insertText', false, emoji);
+    } catch {
+      /* ignore */
+    }
+    onSyncEditFormat?.(editor, editTarget?.color ?? text.color);
+  };
+
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const listActive: 'bullet' | 'ordered' | null = editing
+    ? (() => {
+        try {
+          if (document.queryCommandState('insertUnorderedList')) return 'bullet';
+          if (document.queryCommandState('insertOrderedList')) return 'ordered';
+        } catch {
+          /* ignore */
+        }
+        return null;
+      })()
+    : (() => {
+        const lists = textTargets
+          .filter((v) => v.type !== 'table')
+          .map((v) => {
+            const spans = parseStoredRich(v.text, v.richHtml, {});
+            const paras = splitRichParagraphs(spans).filter((p) => p.length > 0);
+            if (!paras.length) return null;
+            const first = paras[0]?.[0]?.list ?? null;
+            return paras.every((p) => p[0]?.list === first) ? first : 'mixed';
+          });
+        if (!lists.length || lists.some((l) => l === 'mixed' || l === null)) return null;
+        const first = lists[0];
+        if (first !== 'bullet' && first !== 'ordered') return null;
+        return lists.every((l) => l === first) ? first : null;
+      })();
+  const canListOrEmoji = editing || textTargets.some((v) => v.type !== 'table');
   const strokeIsPen =
     showPen || (strokeTargets.length > 0 && strokeTargets.every((v) => v.type === 'pen'));
   const pickStrokeColor = (c: string) => {
@@ -1062,6 +1171,29 @@ export function StyleBar({
               active={live.align === 'right'}
               onClick={() => applyFormat({ align: 'right' })}
             />
+            <div className="toolbelt-sep" />
+            {canListOrEmoji ? (
+              <>
+                <FormatBtn
+                  label={t(locale, 'textBullets')}
+                  icon="listBullet"
+                  active={listActive === 'bullet'}
+                  onClick={() => toggleList('bullet')}
+                />
+                <FormatBtn
+                  label={t(locale, 'textOrdered')}
+                  icon="listOrdered"
+                  active={listActive === 'ordered'}
+                  onClick={() => toggleList('ordered')}
+                />
+                <FormatBtn
+                  label={t(locale, 'textEmoji')}
+                  icon="reactions"
+                  active={emojiOpen}
+                  onClick={() => setEmojiOpen((v) => !v)}
+                />
+              </>
+            ) : null}
           </div>
           <div className="toolbelt-sep" />
           <ColorCell
@@ -1087,6 +1219,23 @@ export function StyleBar({
               applyFormat({ size: Number(next) });
             }}
           />
+          {emojiOpen && (
+            <div className="emoji-grid" role="group" aria-label={t(locale, 'textEmoji')}>
+              {EMOJI_PALETTE.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  className="emoji-cell"
+                  title={e}
+                  aria-label={e}
+                  onMouseDown={(ev) => ev.preventDefault()}
+                  onClick={() => insertEmoji(e)}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       </div>

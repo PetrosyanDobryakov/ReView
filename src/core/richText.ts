@@ -7,6 +7,10 @@ export type RichStyle = {
   strike?: boolean;
   highlight?: boolean;
   color?: string;
+  /** List paragraph marker (set on the paragraph's first span). */
+  list?: 'bullet' | 'ordered';
+  /** Nesting depth of the list marker (0 = top level). */
+  listDepth?: number;
 };
 
 export type RichSpan = RichStyle & { text: string };
@@ -91,10 +95,24 @@ export function htmlToSpans(html: string): RichSpan[] {
   const root = document.createElement('div');
   root.innerHTML = html;
   const spans: RichSpan[] = [];
+  // List context while walking: UL/OL set the marker kind, LI arms it for
+  // the next text run. Depth follows nesting (capped to keep indents sane).
+  const listStack: Array<'bullet' | 'ordered'> = [];
+  let pendingList: 'bullet' | 'ordered' | null = null;
+  let pendingDepth = 0;
+  const pushText = (style: RichStyle, text: string) => {
+    if (!text) return;
+    const s: RichSpan = { ...style, text };
+    if (pendingList) {
+      s.list = pendingList;
+      if (pendingDepth > 0) s.listDepth = pendingDepth;
+      pendingList = null;
+    }
+    spans.push(s);
+  };
   const walk = (node: Node, style: RichStyle) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.textContent ?? '';
-      if (text) spans.push({ ...style, text });
+      pushText(style, node.textContent ?? '');
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -106,10 +124,29 @@ export function htmlToSpans(html: string): RichSpan[] {
       return;
     }
     if (tag === 'BR') {
+      pendingList = null;
       spans.push({ ...style, text: '\n' });
       return;
     }
     const next: RichStyle = { ...style };
+    if (tag === 'UL' || tag === 'OL') {
+      listStack.push(tag === 'UL' ? 'bullet' : 'ordered');
+      for (const child of Array.from(el.childNodes)) walk(child, next);
+      listStack.pop();
+      return;
+    }
+    if (tag === 'LI') {
+      if (spans.length && !spans[spans.length - 1].text.endsWith('\n')) {
+        pendingList = null;
+        spans.push({ ...style, text: '\n' });
+      }
+      pendingList = listStack.length ? listStack[listStack.length - 1]! : 'bullet';
+      pendingDepth = Math.max(0, Math.min(listStack.length - 1, 3));
+      for (const child of Array.from(el.childNodes)) walk(child, next);
+      if (!spans.length || !spans[spans.length - 1].text.endsWith('\n')) spans.push({ ...style, text: '\n' });
+      pendingList = null;
+      return;
+    }
     if (tag === 'B' || tag === 'STRONG' || el.style.fontWeight === 'bold' || Number(el.style.fontWeight) >= 600) {
       next.bold = true;
     }
@@ -158,24 +195,67 @@ export function plainToSpans(text: string, base: RichStyle = {}): RichSpan[] {
   return [{ ...base, text }];
 }
 
+function runToHtml(s: RichSpan): string {
+  let t = s.text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  if (s.bold) t = `<b>${t}</b>`;
+  if (s.italic) t = `<i>${t}</i>`;
+  if (s.underline) t = `<u>${t}</u>`;
+  if (s.strike) t = `<s>${t}</s>`;
+  if (s.highlight) t = `<mark>${t}</mark>`;
+  const safeColor = s.color ? normalizeCssColor(s.color) : undefined;
+  if (safeColor) t = `<span style="color:${safeColor}">${t}</span>`;
+  return t;
+}
+
+/** Split spans into newline paragraphs (markers ride on the first run). */
+export function splitRichParagraphs(spans: RichSpan[]): RichSpan[][] {
+  const paras: RichSpan[][] = [[]];
+  for (const s of spans) {
+    const parts = s.text.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) paras.push([]);
+      if (parts[i]) paras[paras.length - 1].push({ ...s, text: parts[i] });
+    }
+  }
+  return paras;
+}
+
 export function spansToHtml(spans: RichSpan[]): string {
-  return spans
-    .map((s) => {
-      let t = s.text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/\n/g, '<br>');
-      if (s.bold) t = `<b>${t}</b>`;
-      if (s.italic) t = `<i>${t}</i>`;
-      if (s.underline) t = `<u>${t}</u>`;
-      if (s.strike) t = `<s>${t}</s>`;
-      if (s.highlight) t = `<mark>${t}</mark>`;
-      const safeColor = s.color ? normalizeCssColor(s.color) : undefined;
-      if (safeColor) t = `<span style="color:${safeColor}">${t}</span>`;
-      return t;
-    })
-    .join('');
+  const paras = splitRichParagraphs(spans);
+  let out = '';
+  const stack: Array<'bullet' | 'ordered'> = [];
+  const closeTo = (depth: number) => {
+    while (stack.length > depth) {
+      const t = stack.pop()!;
+      out += t === 'bullet' ? '</ul>' : '</ol>';
+    }
+  };
+  for (const para of paras) {
+    const head = para.find((p) => p.list);
+    const kind = head?.list ?? null;
+    if (!kind) {
+      closeTo(0);
+      out += para.length ? `<div>${para.map(runToHtml).join('')}</div>` : '<div><br></div>';
+      continue;
+    }
+    const depth = Math.max(0, Math.min(head?.listDepth ?? 0, 3));
+    closeTo(depth + 1);
+    while (stack.length < depth + 1) {
+      out += kind === 'bullet' ? '<ul>' : '<ol>';
+      stack.push(kind);
+    }
+    if (stack[stack.length - 1] !== kind) {
+      closeTo(depth);
+      out += kind === 'bullet' ? '<ul>' : '<ol>';
+      stack.push(kind);
+    }
+    out += `<li>${para.map(runToHtml).join('') || '<br>'}</li>`;
+  }
+  closeTo(0);
+  return out;
 }
 
 /** Sanitize arbitrary HTML to the allowlisted rich-text subset. */
@@ -198,6 +278,8 @@ export function spansAreRich(spans: RichSpan[], base: RichStyle): boolean {
     if (Boolean(s.underline) !== Boolean(base.underline)) return true;
     if (Boolean(s.strike) !== Boolean(base.strike)) return true;
     if (Boolean(s.highlight) !== Boolean(base.highlight)) return true;
+    if (Boolean(s.list) !== Boolean(base.list)) return true;
+    if ((s.listDepth ?? 0) !== (base.listDepth ?? 0)) return true;
     if (s.color && base.color && s.color.toLowerCase() !== base.color.toLowerCase()) return true;
     if (s.color && !base.color) return true;
   }
@@ -253,6 +335,74 @@ export function wrapRichLines(
   return out;
 }
 
+export type RichLine = {
+  pieces: RichSpan[];
+  width: number;
+  /** Left indent for list nesting (0 for plain paragraphs). */
+  indent: number;
+  /** Bullet/number marker drawn before the line's first run (first line only). */
+  marker: string | null;
+};
+
+const LIST_INDENT_STEP = 1.4;
+const LIST_MARKER_GAP = 0.5;
+
+/**
+ * Paragraph-aware layout: list paragraphs indent by depth and gain a bullet
+ * or auto-number marker on their first visual line. Ordered indices count
+ * within contiguous same-kind, same-depth runs (mirrors <ol> numbering).
+ */
+export function layoutRichLines(
+  spans: RichSpan[],
+  maxWidth: number,
+  measureRun: (run: RichSpan) => number,
+  fontSize: number
+): RichLine[] {
+  const paras = splitRichParagraphs(spans);
+  const out: RichLine[] = [];
+  let orderedRun = 0;
+  let prevKey = '';
+  for (const para of paras) {
+    const head = para.find((p) => p.list);
+    const kind = head?.list ?? null;
+    const depth = kind ? Math.max(0, Math.min(head?.listDepth ?? 0, 3)) : 0;
+    const key = kind ? `${kind}:${depth}` : '';
+    if (kind === 'ordered' && key === prevKey) orderedRun += 1;
+    else orderedRun = 1;
+    prevKey = kind ? key : '';
+    const marker =
+      !kind || !para.length ? null : kind === 'bullet' ? '•' : `${orderedRun}.`;
+    const indent = kind ? fontSize * (LIST_INDENT_STEP * depth + LIST_MARKER_GAP + 0.9) : 0;
+    const lines: RichSpan[][] = [[]];
+    let lineW = 0;
+    for (const run of para) {
+      const words = run.text.split(/(\$[^$]+\$|\s+)/);
+      for (const word of words) {
+        if (!word) continue;
+        const piece: RichSpan = { ...run, text: word };
+        const w = measureRun(piece);
+        if (lineW && lineW + w > Math.max(8, maxWidth - indent) && !/^\s+$/.test(word)) {
+          lines.push([]);
+          lineW = 0;
+        }
+        lines[lines.length - 1].push(piece);
+        lineW += w;
+      }
+    }
+    lines.forEach((pieces, li) => {
+      let w = 0;
+      for (const p of pieces) w += measureRun(p);
+      out.push({
+        pieces,
+        width: w,
+        indent,
+        marker: li === 0 ? marker : null,
+      });
+    });
+  }
+  return out;
+}
+
 /** Draw wrapped rich spans. `fontFn` builds a CSS font string for a run. */
 export function drawRichBlock(
   ctx: CanvasRenderingContext2D,
@@ -276,17 +426,29 @@ export function drawRichBlock(
   };
 
   let y = originY;
-  for (const line of wrapRichLines(spans, maxWidth, measureRun)) {
+  for (const line of layoutRichLines(spans, maxWidth, measureRun, opts.fontSize)) {
     if (opts.maxBottom !== undefined && y > opts.maxBottom) return;
-    let w = 0;
-    for (const r of line) w += measureRun(r);
+    let markerW = 0;
+    if (line.marker) {
+      ctx.font = opts.fontFn(opts.fontSize, {});
+      markerW = ctx.measureText(line.marker).width + opts.fontSize * LIST_MARKER_GAP;
+    }
+    const w = line.width + markerW;
+    const avail = Math.max(8, maxWidth - line.indent);
     let x =
       opts.align === 'center'
-        ? originX + (maxWidth - w) / 2
+        ? originX + line.indent + (avail - w) / 2
         : opts.align === 'right'
-          ? originX + maxWidth - w
-          : originX;
-    for (const r of line) {
+          ? originX + line.indent + avail - w
+          : originX + line.indent;
+    if (line.marker) {
+      ctx.font = opts.fontFn(opts.fontSize, {});
+      ctx.fillStyle = opts.color;
+      ctx.textBaseline = 'top';
+      ctx.fillText(line.marker, x, y);
+      x += markerW;
+    }
+    for (const r of line.pieces) {
       ctx.font = opts.fontFn(opts.fontSize, r);
       const rw = ctx.measureText(r.text).width;
       if (r.highlight && opts.highlightFill) {

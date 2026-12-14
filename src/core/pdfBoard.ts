@@ -2,10 +2,13 @@ import type { Engine } from '../engine/Engine';
 import { fileToDocPages } from './docImport';
 import {
   addPage,
+  board,
   currentPageId,
   getCurrentBoardId,
   listPages,
+  order,
   patchShape,
+  readShape,
   setCurrentPage,
 } from './store';
 import { docPageCount, docPageUrl, getImage, type ShapeBox, type ShapeView } from './shapes';
@@ -69,13 +72,17 @@ export function blankPageDataUrl(): string {
 }
 
 /**
- * Put one paper sheet on the board: reuse the current page when it is empty,
- * otherwise open a fresh board page first. The paper is locked so it behaves
- * like document paper instead of a draggable picture.
+ * Put one paper sheet on the board: reuse the current page when the store
+ * shows it empty, otherwise open a fresh board page first. The paper is
+ * locked so it behaves like document paper instead of a draggable picture.
+ *
+ * NOTE: emptiness is read from the store, never from engine views — views
+ * load lazily and misread a fresh board as "always empty", which used to
+ * stack every imported page onto a single board page.
  */
 async function placePaper(engine: Engine, dataUrl: string, ratio: number): Promise<string | null> {
   const boardId = getCurrentBoardId();
-  if (engine.views.size > 0) addPage();
+  if (!storePageEmpty(currentPageId())) addPage();
   if (getCurrentBoardId() !== boardId) return null;
   const pageId = currentPageId();
   const id = await engine.addDocument(
@@ -91,6 +98,112 @@ async function placePaper(engine: Engine, dataUrl: string, ratio: number): Promi
     /* paper stays movable — never fail the import over the lock */
   }
   return id;
+}
+
+/** True when no shape key lives on the given board page (store-level fact). */
+export function storePageEmpty(pageId: string): boolean {
+  if (pageId === 'main') {
+    for (const key of board.keys()) if (!key.includes(':')) return false;
+    return true;
+  }
+  const prefix = pageId + ':';
+  for (const key of board.keys()) if (key.startsWith(prefix)) return false;
+  return true;
+}
+
+function keyPage(key: string): string {
+  const i = key.indexOf(':');
+  return i < 0 ? 'main' : key.slice(0, i);
+}
+
+function keyBareId(key: string): string {
+  const i = key.indexOf(':');
+  return i < 0 ? key : key.slice(i + 1);
+}
+
+/**
+ * Heal for boards imported while placement still read engine views: every
+ * page stacked onto a single board page. Extra single-page papers move to
+ * fresh pages; annotations stay where the user drew them, with the kept
+ * paper. Idempotent — a healthy board is a no-op.
+ */
+export function healStackedPapers(engine: Engine): boolean {
+  const boardId = getCurrentBoardId();
+  let groups: Map<string, string[]>;
+  try {
+    groups = new Map<string, string[]>();
+    for (const key of board.keys()) {
+      let v: ShapeView | null = null;
+      try {
+        const m = board.get(key);
+        if (!m) continue;
+        v = readShape(m as never) as ShapeView | null;
+      } catch {
+        continue;
+      }
+      if (!v || v.type !== 'doc' || docPageCount(v) !== 1) continue;
+      const page = keyPage(key);
+      const list = groups.get(page);
+      if (list) list.push(key);
+      else groups.set(page, [key]);
+    }
+  } catch {
+    return false;
+  }
+  let orderArr: string[] = [];
+  try {
+    orderArr = order.toArray();
+  } catch {
+    return false;
+  }
+  const rank = (key: string): number => {
+    const i = orderArr.indexOf(key);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  let healed = false;
+  const startPage = currentPageId();
+  try {
+    for (const [, keys] of groups) {
+      if (keys.length < 2) continue;
+      if (getCurrentBoardId() !== boardId) break;
+      const sorted = [...keys].sort((a, b) => rank(a) - rank(b));
+      for (let i = 1; i < sorted.length; i++) {
+        const oldKey = sorted[i]!;
+        const m = board.get(oldKey);
+        if (!m) continue;
+        addPage();
+        if (getCurrentBoardId() !== boardId) break;
+        const newKey = `${currentPageId()}:${keyBareId(oldKey)}`;
+        board.set(newKey, m);
+        board.delete(oldKey);
+        try {
+          const arr = order.toArray();
+          const idx = arr.indexOf(oldKey);
+          if (idx >= 0) {
+            order.delete(idx, 1);
+            order.insert(idx, [newKey]);
+          } else {
+            order.push([newKey]);
+          }
+        } catch {
+          /* order heals itself on sync */
+        }
+        healed = true;
+      }
+    }
+  } catch {
+    /* partial heal still beats a stacked board */
+  } finally {
+    try {
+      if (getCurrentBoardId() === boardId) {
+        if (currentPageId() !== startPage) setCurrentPage(startPage);
+        engine.resetToPage();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return healed;
 }
 
 /** Append one blank A4 page to a PDF board. */
@@ -163,6 +276,42 @@ async function warmPaperImage(engine: Engine): Promise<void> {
   }
 }
 
+/** Let page-switch listeners settle, then confirm the engine shows `pid`. */
+async function settleOnPage(engine: Engine, pid: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (currentPageId() !== pid) setCurrentPage(pid);
+      engine.resetToPage();
+    } catch {
+      return false;
+    }
+    await new Promise<void>((resolve) => {
+      try {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      } catch {
+        resolve();
+      }
+    });
+    if (engineViewsOnPage(engine, pid)) return true;
+  }
+  return engineViewsOnPage(engine, pid);
+}
+
+/** True when loaded views belong to `pid` (never export a stale page twice). */
+function engineViewsOnPage(engine: Engine, pid: string): boolean {
+  try {
+    let count = 0;
+    for (const key of engine.views.keys()) {
+      count++;
+      const onPage = pid === 'main' ? !key.includes(':') : key.startsWith(pid + ':');
+      if (!onPage) return false;
+    }
+    return count > 0;
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeFileName(name: string): string {
   const clean = name.trim().replace(/[\\/:*?"<>|]/g, '').slice(0, 60);
   return clean || 'document';
@@ -182,26 +331,36 @@ export async function exportPdfBoard(engine: Engine, boardName: string): Promise
   if (!pages.length) return { ok: false, pages: 0 };
   const savedPage = currentPageId();
   const rendered: Array<{ jpeg: Uint8Array; width: number; height: number }> = [];
+  let skipped = 0;
   try {
     for (const pid of pages) {
       try {
-        if (currentPageId() !== pid) setCurrentPage(pid);
-        engine.resetToPage();
+        if (!(await settleOnPage(engine, pid))) {
+          skipped += 1;
+          continue;
+        }
         await warmPaperImage(engine);
         const box = paperBox(engine);
-        if (!box) continue;
+        if (!box) {
+          skipped += 1;
+          continue;
+        }
         const result = await engine.exportPdf(box, {
-          scale: 2,
-          quality: 0.85,
+          scale: 3,
+          quality: 0.9,
           background: '#ffffff',
         });
-        if (!result) continue;
+        if (!result) {
+          skipped += 1;
+          continue;
+        }
         rendered.push({
           jpeg: new Uint8Array(await result.blob.arrayBuffer()),
           width: result.width,
           height: result.height,
         });
       } catch {
+        skipped += 1;
         /* one bad page must not kill the whole document */
       }
     }

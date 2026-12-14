@@ -826,7 +826,14 @@ export class Engine {
   private observedOrder: Y.Array<string> | null = null;
   private offPageChange: () => void = () => {};
   private boundPageId: string | null = null;
-  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
+  /**
+   * Document mode (PDF boards): the largest single-page doc in views is the
+   * paper sheet. Backdrop turns neutral grey, the grid hides, the pointer
+   * clamps to the sheet, and export frames it. Null = endless board.
+   */
+  private docMode = false;
+  private docClip: ShapeBox | null = null;
+  private docClipStale = false;  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
   private orderIndex = new Map<string, number>();
   private orderIndexDirty = true;
 
@@ -1037,6 +1044,44 @@ export class Engine {
     }
   }
 
+  /** Enable/disable document mode (PDF boards). */
+  setDocMode(on: boolean): void {
+    if (this.docMode === on) return;
+    this.docMode = on;
+    if (on) this.refreshDocClip();
+    else this.docClip = null;
+    this.dirty = true;
+  }
+
+  /** Largest single-page doc in views is the paper sheet. */
+  private refreshDocClip(): void {
+    if (!this.docMode) {
+      this.docClip = null;
+      return;
+    }
+    let best: ShapeView | null = null;
+    let bestArea = 0;
+    for (const v of this.views.values()) {
+      if (v.type !== 'doc' || docPageCount(v) !== 1) continue;
+      const area = Math.max(0, v.w) * Math.max(0, v.h);
+      if (!best || area > bestArea) {
+        best = v;
+        bestArea = area;
+      }
+    }
+    this.docClip = best ? { x: best.x, y: best.y, w: best.w, h: best.h } : null;
+  }
+
+  /** Clamp a world point to the paper sheet (no-op on endless boards). */
+  private clipDocPoint(p: { x: number; y: number }): { x: number; y: number } {
+    const c = this.docClip;
+    if (!c) return p;
+    return {
+      x: Math.min(Math.max(p.x, c.x), c.x + c.w),
+      y: Math.min(Math.max(p.y, c.y), c.y + c.h),
+    };
+  }
+
   resetToPage(): void {
     this.cancelTransientUi();
     if (this.graphEditId) this.cancelGraphEditor();
@@ -1062,6 +1107,7 @@ export class Engine {
     this.snapGuides = [];
     this.events.onSelection?.([]);
     this.loadActivePage();
+    this.refreshDocClip();
     this.rebakeConnectedArrows();
     this.dirty = true;
   }
@@ -4722,7 +4768,9 @@ export class Engine {
   /** World point under a client (viewport) coordinate — used by App file drops. */
   worldAtClient(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    return this.camera.screenToWorld(clientX - rect.left, clientY - rect.top, this.w / 2, this.h / 2);
+    return this.clipDocPoint(
+      this.camera.screenToWorld(clientX - rect.left, clientY - rect.top, this.w / 2, this.h / 2)
+    );
   }
 
   private onMeta = (): void => {
@@ -4751,6 +4799,7 @@ export class Engine {
   }
 
   private onStore = (ev: Y.YMapEvent<Y.Map<unknown>>): void => {
+    if (this.docMode) this.docClipStale = true;
     const deleted: string[] = [];
     const fx = !this.orbitFxMuted && this.orbitFxOn();
     let sparks = 0;
@@ -4978,7 +5027,7 @@ export class Engine {
     const sy = e.clientY - rect.top;
     return {
       screen: { x: sx, y: sy },
-      world: this.camera.screenToWorld(sx, sy, this.w / 2, this.h / 2),
+      world: this.clipDocPoint(this.camera.screenToWorld(sx, sy, this.w / 2, this.h / 2)),
       shift: e.shiftKey,
       alt: (e as PointerEvent).altKey ?? (e as MouseEvent).altKey ?? false,
       pressure: 'pressure' in e ? (e as PointerEvent).pressure : undefined,
@@ -6159,7 +6208,7 @@ export class Engine {
     const rect = this.canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
-    const world = this.camera.screenToWorld(sx, sy, this.w / 2, this.h / 2);
+    const world = this.clipDocPoint(this.camera.screenToWorld(sx, sy, this.w / 2, this.h / 2));
     this.pasteAt = world;
     let id = this.hitTest(world.x, world.y);
     if (!id) id = this.hitSelectedBounds(world.x, world.y);
@@ -6512,14 +6561,24 @@ export class Engine {
     this.paperFill = u >= 1 ? this.paperTo : mixHex(this.paperFrom, this.paperTo, u);
     const paperBg = this.paperFill;
     const theme = themeFor(paperBg);
+    if (this.docMode && this.docClipStale) {
+      this.refreshDocClip();
+      this.docClipStale = false;
+    }
+    const docClip = this.docMode ? this.docClip : null;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const orbitPaper = orbitPaperActive(this.paperTo, paperBg);
+    const orbitPaper = !docClip && orbitPaperActive(this.paperTo, paperBg);
     // Orbit paper shows the space shader under a transparent canvas, with any
     // interface theme; solid paper covers it (and pauses it).
     this.syncOrbitBoard(orbitPaper);
     if (orbitPaper) {
       ctx.clearRect(0, 0, w, h);
       setOrbitView(cx, cy, z);
+    } else if (docClip) {
+      // Document mode: neutral backdrop, the sheet floats as a paper card.
+      clearOrbitView();
+      ctx.fillStyle = '#232321';
+      ctx.fillRect(0, 0, w, h);
     } else {
       clearOrbitView();
       ctx.fillStyle = paperBg;
@@ -6529,8 +6588,16 @@ export class Engine {
     ctx.translate(w / 2, h / 2);
     ctx.scale(z, z);
     ctx.translate(-cx, -cy);
+    if (docClip) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(docClip.x, docClip.y, docClip.w, docClip.h);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.lineWidth = 1 / z;
+      ctx.strokeRect(docClip.x, docClip.y, docClip.w, docClip.h);
+    }
     // Grid stays optional via meta — Orbit paper swaps lines for a dot lattice.
-    if (store.metaGrid()) {
+    // Document mode never shows the grid: the sheet is the whole world.
+    if (store.metaGrid() && !docClip) {
       if (orbitPaper) this.drawOrbitGrid(ctx);
       else this.drawGrid(ctx, theme.grid);
     }

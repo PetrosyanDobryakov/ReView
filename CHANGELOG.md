@@ -4,6 +4,27 @@
 
 ## Unreleased
 
+## 0.17.55
+
+### PDF is a real document now, text learned lists and emoji
+
+- Fixed the stacked-pages bug: page placement now reads the store instead
+  of engine views, so an import lands each page on its own board page with
+  a working ‹ N / M › pager. Boards imported by 0.17.54 heal themselves on
+  open — extra sheets move to fresh pages, drawings stay where they were.
+- Document mode: PDF boards open on a neutral backdrop with the sheet as a
+  floating paper card, no grid, no board behind. The pointer clamps to the
+  sheet, so drawing outside the document is physically impossible; pan and
+  zoom still work. The page menu's add button opens a blank paper sheet.
+- Import renders pages at 2x and export binds every verified page at 3x
+  quality 0.9 into one multi-page PDF — crisp enough for small handwriting.
+  A page that fails to settle is skipped instead of silently duplicating
+  the last one.
+- Text tools: bulleted and numbered lists (toolbar buttons work live in the
+  editor and on selected shapes, render on canvas and in SVG/PDF export,
+  survive paste from Word) plus an inline emoji palette. Same engine, so
+  boards get the new tools for free.
+
 ## 0.17.54
 
 ### PDF documents (v1): own library, import, annotate, export

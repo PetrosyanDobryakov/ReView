@@ -7,7 +7,7 @@ import type { LocaleId } from '../core/locale';
 import { onPeers } from '../net';
 import { zoomedPortalPosition } from './portalPlace';
 
-export function PageBar({ locale }: { locale: LocaleId }) {
+export function PageBar({ locale, onAddPage }: { locale: LocaleId; onAddPage?: () => void }) {
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -192,7 +192,10 @@ export function PageBar({ locale }: { locale: LocaleId }) {
                 className="style-btn pages-menu-action"
                 title={t(locale, 'addPage')}
                 aria-label={t(locale, 'addPage')}
-                onClick={() => store.addPage()}
+                onClick={() => {
+                  if (onAddPage) onAddPage();
+                  else store.addPage();
+                }}
               >
                 <Icon name="plus" size={15} />
                 <span>{t(locale, 'addPage')}</span>

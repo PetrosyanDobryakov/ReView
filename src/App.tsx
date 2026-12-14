@@ -40,6 +40,10 @@ import {
   enableBoardPersistence,
   onActivePageChange,
   onBoardReady,
+  onPageChange,
+  listPages,
+  setCurrentPage,
+  addPage,
   currentPageId,
   getCurrentBoardId,
   iOwnBoard,
@@ -77,7 +81,13 @@ import {
   usesLocalBoardName,
 } from './core/boardTitle';
 import { fileToDocPages } from './core/docImport';
-import { addBlankPdfPage, exportPdfBoard, importPdfFile, takeStagedPdf } from './core/pdfBoard';
+import {
+  addBlankPdfPage,
+  exportPdfBoard,
+  healStackedPapers,
+  importPdfFile,
+  takeStagedPdf,
+} from './core/pdfBoard';
 import { readChromeTheme, type ChromeThemeId } from './core/chromeTheme';
 import { applyLocale, readLocale, type LocaleId } from './core/locale';
 import { loadUser, onUserChange, saveUser } from './core/user';
@@ -165,6 +175,53 @@ function pushSep(entries: MenuEntry[]): void {
   const last = entries[entries.length - 1];
   if (last && last.kind === 'separator') return;
   entries.push({ kind: 'separator' });
+}
+
+/** Page stepper for PDF documents: ‹ N / M › in its own floating island. */
+function PdfPager({ locale }: { locale: LocaleId }) {
+  const [pages, setPages] = useState<string[]>(() => listPages());
+  const [cur, setCur] = useState<string>(() => currentPageId());
+  useEffect(
+    () =>
+      onPageChange(() => {
+        setPages(listPages());
+        setCur(currentPageId());
+      }),
+    []
+  );
+  const idx = Math.max(0, pages.indexOf(cur));
+  const go = (dir: -1 | 1) => {
+    const next = Math.min(Math.max(0, idx + dir), pages.length - 1);
+    const id = pages[next];
+    if (id && id !== cur) setCurrentPage(id);
+  };
+  return (
+    <div className="island pdf-pager" role="group" aria-label={t(locale, 'pages')}>
+      <button
+        type="button"
+        className="icon-btn"
+        title={t(locale, 'prevPage')}
+        aria-label={t(locale, 'prevPage')}
+        disabled={idx <= 0}
+        onClick={() => go(-1)}
+      >
+        <Icon name="chevronLeft" />
+      </button>
+      <span className="pdf-pager-label" aria-live="polite">
+        {idx + 1} / {pages.length}
+      </span>
+      <button
+        type="button"
+        className="icon-btn"
+        title={t(locale, 'nextPage')}
+        aria-label={t(locale, 'nextPage')}
+        disabled={idx >= pages.length - 1}
+        onClick={() => go(1)}
+      >
+        <Icon name="chevronRight" />
+      </button>
+    </div>
+  );
 }
 
 export default function App({ boardId, onBack }: { boardId: string; onBack: () => void }) {
@@ -423,6 +480,21 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     dismissJoinPrompt();
   };
 
+  /** PDF documents: a fresh page always opens with its own blank paper sheet. */
+  const handlePdfAddPage = () => {
+    const eng = engineRef.current;
+    addPage();
+    if (!eng) return;
+    const liveBoard = getCurrentBoardId();
+    void addBlankPdfPage(eng)
+      .then((id) => {
+        if (!id && getCurrentBoardId() === liveBoard) pushError(t(readLocale(), 'error'));
+      })
+      .catch(() => {
+        if (getCurrentBoardId() === liveBoard) pushError(t(readLocale(), 'error'));
+      });
+  };
+
   const handleSaveAsMyBoard = () => {
     commitOpenEditors();
     void cloneBoard(boardId)
@@ -656,6 +728,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     if (!canvas) return;
     const engine = new Engine(canvas);
     engineRef.current = engine;
+    engine.setDocMode(boardKind(getBoard(boardId)) === 'pdf');
     engine.events.onSelection = (ids) => {
       setSelectionCount(ids.length);
       setSelectionRevision((n) => n + 1);
@@ -848,9 +921,14 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     };
     bindChrome();
     const offBoardReady = onBoardReady(reload);
-    // PDF library handoff: a staged blank page or file import lands once.
+    // PDF library handoff: heal pre-fix stacked pages, then land staged init.
     // The board is fresh, so placement runs before any synced content arrives.
     if (boardKind(getBoard(boardId)) === 'pdf') {
+      try {
+        healStackedPapers(engine);
+      } catch {
+        /* a stacked board still opens — heal is best-effort */
+      }
       const stagedInit = takeStagedPdf(boardId);
       if (stagedInit?.kind === 'blank') {
         void addBlankPdfPage(engine).catch(() => {});
@@ -1376,6 +1454,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
           {t(locale, 'showUi')}
         </div>
       )}
+      {boardMeta?.kind === 'pdf' ? <PdfPager locale={locale} /> : null}
       <header className="file-bar" ref={fileBarRef}>
         <div className="island file-island" ref={fileIslandRef}>
           <button type="button" className="icon-btn" data-dismiss-edit title={t(locale, 'home')} aria-label={t(locale, 'home')} onClick={onBack}>
@@ -1434,7 +1513,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
             </span>
           ) : null}
           <div className="island-sep" />
-          <PageBar locale={locale} />
+          <PageBar locale={locale} onAddPage={boardMeta?.kind === 'pdf' ? handlePdfAddPage : undefined} />
           <div className="island-sep" />
           <button
             type="button"

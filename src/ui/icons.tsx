@@ -39,6 +39,8 @@ export const ICON_PATHS = {
   underline: '',
   strikethrough: '',
   highlight: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z',
+  listBullet: 'M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01',
+  listOrdered: 'M10.5 6h10M10.5 12h10M10.5 18h10M5.5 6V4.5M4 6h3M4.5 12l1.5 1.5M6 13.5L4.5 15M4.5 18.5c1 0 1.5-.5 1.5-1s-.5-1-1.5-1S3 17 3 17.5s.5 1 1.5 1z',
   alignLeft: 'M3 4v16M7 8h13M7 12h10M7 16h13',
   alignCenterH: 'M12 4v16M6 8h12M5 12h14M6 16h12',
   alignRight: 'M21 4v16M4 8h13M7 12h10M4 16h13',
