@@ -3,7 +3,7 @@ import { perfHook } from '../core/perfHook';
 import { Camera } from './Camera';
 import { Grid } from './Grid';
 import * as store from '../core/store';
-import { COLORS, defaultFontSizeFor, docPageCount, docPageIndex, docPageStep, mediaUrl, parseDocLinks, TABLE_FONT, TEXT_FONT, TEXT_LINE_HEIGHT, BOARD_TYPEFACE, boardFont, containedInShape, cropFractions, uncroppedBox, restoreUncroppedBox, withAlpha, frameHeaderHeight, frameTitleLine, flashcardSideText, rollDieValue, parseThread, tableCellStyle, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W } from '../core/shapes';
+import { COLORS, defaultFontSizeFor, docPageCount, docPageIndex, docPageStep, mediaUrl, parseDocLinks, type DocLink, TABLE_FONT, TEXT_FONT, TEXT_LINE_HEIGHT, BOARD_TYPEFACE, boardFont, containedInShape, cropFractions, uncroppedBox, restoreUncroppedBox, withAlpha, frameHeaderHeight, frameTitleLine, flashcardSideText, rollDieValue, parseThread, tableCellStyle, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W } from '../core/shapes';
 import {
   drawPenStroke,
   drawShape,
@@ -837,7 +837,9 @@ export class Engine {
   /** Last pointer-down client coords (clean-click detection for doc links). */
   private downClient: { x: number; y: number } | null = null;
   /** URL currently under the cursor in document mode (cursor override state). */
-  private linkHoverUrl: string | null = null;  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
+  private linkHoverUrl: string | null = null;
+  /** Regions of the hovered link, for the hover highlight. */
+  private linkHoverRects: DocLink[] | null = null;  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
   private orderIndex = new Map<string, number>();
   private orderIndexDirty = true;
 
@@ -1053,6 +1055,7 @@ export class Engine {
     if (this.docMode === on) return;
     this.docMode = on;
     this.linkHoverUrl = null;
+    this.linkHoverRects = null;
     this.downClient = null;
     // Small default strokes feel huge on a 560-unit sheet; the document
     // paper is wider and the zoom ceiling rises with it, while zoom-out
@@ -1093,19 +1096,31 @@ export class Engine {
     };
   }
 
-  /** Hyperlink region of the topmost doc paper under a world point (doc mode). */
-  private docLinkAt(worldX: number, worldY: number): string | null {
+  /** Hyperlink regions of the topmost doc paper under a world point (doc mode). */
+  private docLinkRegionsAt(worldX: number, worldY: number, pad = 0): DocLink[] | null {
     if (!this.docMode) return null;
     const hit = this.hitTest(worldX, worldY);
     if (!hit) return null;
     const v = this.views.get(hit);
     if (!v || v.type !== 'doc' || docPageCount(v) !== 1) return null;
-    for (const l of parseDocLinks(v)) {
-      if (worldX >= l.x && worldX <= l.x + l.w && worldY >= l.y && worldY <= l.y + l.h) {
-        return l.url;
-      }
-    }
-    return null;
+    const links = parseDocLinks(v);
+    if (!links.length) return null;
+    const at = links.filter(
+      (l) =>
+        worldX >= l.x - pad &&
+        worldX <= l.x + l.w + pad &&
+        worldY >= l.y - pad &&
+        worldY <= l.y + l.h + pad
+    );
+    if (!at.length) return null;
+    const url = at[0]!.url;
+    return links.filter((l) => l.url === url);
+  }
+
+  /** Hyperlink URL under a world point (doc mode, exact rects for clicks). */
+  private docLinkAt(worldX: number, worldY: number): string | null {
+    const regions = this.docLinkRegionsAt(worldX, worldY, 0);
+    return regions?.[0]?.url ?? null;
   }
 
   /** Clean click on a paper hyperlink opens it (tools still run normally). */
@@ -1130,27 +1145,25 @@ export class Engine {
     if (!this.docMode || this.pointerDown || this.editing) {
       if (this.linkHoverUrl) {
         this.linkHoverUrl = null;
+        this.linkHoverRects = null;
         this.setCursor(this.toolCursor());
       }
       return;
     }
-    if (this.tool.id !== 'select' && this.tool.id !== 'pan') {
-      if (this.linkHoverUrl) {
-        this.linkHoverUrl = null;
-        this.setCursor(this.toolCursor());
-      }
-      return;
-    }
-    let url: string | null = null;
+    let regions: DocLink[] | null = null;
     try {
       const info = this.pointerInfo(e);
-      url = this.docLinkAt(info.world.x, info.world.y);
+      // Generous hover pad: links are thin, the hotspot should feel magnetic.
+      regions = this.docLinkRegionsAt(info.world.x, info.world.y, 10);
     } catch {
-      url = null;
+      regions = null;
     }
+    const url = regions?.[0]?.url ?? null;
     if (url !== this.linkHoverUrl) {
       this.linkHoverUrl = url;
+      this.linkHoverRects = regions;
       this.setCursor(url ? 'pointer' : this.toolCursor());
+      this.dirty = true;
     }
   }
 
@@ -6800,6 +6813,7 @@ export class Engine {
       (a, b) => (this.orderIndex.get(a.id) ?? 0) - (this.orderIndex.get(b.id) ?? 0)
     );
     for (const v of drawList) draw(v);
+    this.drawLinkHover(ctx);
     this.drawSelection(ctx);
     this.drawAlignGuides(ctx);
     this.drawPorts(ctx);
@@ -6866,6 +6880,19 @@ export class Engine {
     if (aim.x === tx && aim.y === ty) return pts;
     this.peersAnimating = true;
     return [...pts.slice(0, n - 2), aim.x, aim.y];
+  }
+
+  /**
+   * Hovered PDF hyperlink regions glow softly so the hotspot is visible
+   * (and geometry bugs show themselves instead of hiding).
+   */
+  private drawLinkHover(ctx: CanvasRenderingContext2D): void {
+    const rects = this.docMode ? this.linkHoverRects : null;
+    if (!rects?.length) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(90, 150, 255, 0.22)';
+    for (const r of rects) ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.restore();
   }
 
   private drawPeers(ctx: CanvasRenderingContext2D): void {

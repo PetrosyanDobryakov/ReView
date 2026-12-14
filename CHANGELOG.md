@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## 0.17.60
+
+### Link hover you can actually feel
+
+- The hyperlink hotspot is now generous (a wide pad around every link
+  rect) and works while any tool is idle — no more pixel-hunting with a
+  specific tool armed.
+- Hovering a link lights its regions up softly, so the hotspot is visible
+  instead of guessed. If a highlight ever floats off the blue text, that
+  screenshot tells us exactly how the extraction geometry drifts.
+
 ## 0.17.59
 
 ### Guests see PDFs as documents, export at raster-native resolution
