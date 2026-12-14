@@ -84,10 +84,12 @@ import { fileToDocPages } from './core/docImport';
 import {
   addBlankPdfPage,
   exportPdfBoard,
+  findPaperShape,
   healStackedPapers,
   importPdfFile,
   takeStagedPdf,
 } from './core/pdfBoard';
+import { PdfTextLayer } from './ui/PdfTextLayer';
 import { readChromeTheme, type ChromeThemeId } from './core/chromeTheme';
 import { applyLocale, readLocale, type LocaleId } from './core/locale';
 import { loadUser, onUserChange, saveUser } from './core/user';
@@ -178,7 +180,15 @@ function pushSep(entries: MenuEntry[]): void {
 }
 
 /** Page stepper for PDF documents: ‹ N / M › in its own floating island. */
-function PdfPager({ locale }: { locale: LocaleId }) {
+function PdfPager({
+  locale,
+  textSelect,
+  onToggleTextSelect,
+}: {
+  locale: LocaleId;
+  textSelect: boolean;
+  onToggleTextSelect: () => void;
+}) {
   const [pages, setPages] = useState<string[]>(() => listPages());
   const [cur, setCur] = useState<string>(() => currentPageId());
   useEffect(
@@ -210,6 +220,17 @@ function PdfPager({ locale }: { locale: LocaleId }) {
       <span className="pdf-pager-label" aria-live="polite">
         {idx + 1} / {pages.length}
       </span>
+      <button
+        type="button"
+        className="icon-btn"
+        title={t(locale, 'textSelect')}
+        aria-label={t(locale, 'textSelect')}
+        aria-pressed={textSelect}
+        onClick={onToggleTextSelect}
+        style={textSelect ? { background: 'var(--chrome-active-bg)', color: 'var(--chrome-accent-strong)' } : undefined}
+      >
+        <Icon name="text" />
+      </button>
       <button
         type="button"
         className="icon-btn"
@@ -323,6 +344,8 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const [ephemeral, setEphemeral] = useState(() => !isBoardPersistedLocally(getBoard(boardId)));
   const [joinPrompt, setJoinPrompt] = useState(false);
   const [hostOffline, setHostOffline] = useState(false);
+  /** PDF text-select mode: the paper shows real selectable text, tools pause. */
+  const [pdfTextSelect, setPdfTextSelect] = useState(false);
   // ponytail: UI-hide is session-only — H toggles, board switch/reload restores
   const [uiHidden, setUiHidden] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
@@ -363,6 +386,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     syncWasOnline.current = false;
     setHostOffline(false);
     setUiHidden(false);
+    setPdfTextSelect(false);
     setZoomMenuOpen(false);
     recordBoardVisit(boardId);
   }, [boardId]);
@@ -1192,9 +1216,26 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
         typeExtras.push({ label: t(locale, 'ctxCsv'), run: () => e?.exportCsvSelection() });
       }
       if (menuView.type === 'doc') {
-        typeExtras.push(
-          { label: t(locale, 'ctxDownloadPdf'), run: () => void e?.downloadDocPdf() }
-        );
+        if (boardKind(getBoard(boardId)) === 'pdf') {
+          // On a PDF board the paper is one page of a document — export the
+          // whole thing with annotations, not the lone paper sheet.
+          typeExtras.push({
+            label: t(locale, 'exportPdf'),
+            run: () => {
+              commitOpenEditors();
+              const eng = engineRef.current;
+              if (!eng) return;
+              void exportPdfBoard(eng, boardTitle || 'document').then((r) => {
+                if (!r.ok) pushError(t(readLocale(), 'pdfExportFailed'));
+                else pushToast(`${t(readLocale(), 'exportPdf')}: ${r.pages}`);
+              });
+            },
+          });
+        } else {
+          typeExtras.push(
+            { label: t(locale, 'ctxDownloadPdf'), run: () => void e?.downloadDocPdf() }
+          );
+        }
       }
       if (menuView.type === 'text' || menuView.type === 'sticky') {
         typeExtras.push(
@@ -1454,7 +1495,20 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
           {t(locale, 'showUi')}
         </div>
       )}
-      {boardMeta?.kind === 'pdf' ? <PdfPager locale={locale} /> : null}
+      {boardMeta?.kind === 'pdf' ? (
+        <PdfPager
+          locale={locale}
+          textSelect={pdfTextSelect}
+          onToggleTextSelect={() => setPdfTextSelect((v) => !v)}
+        />
+      ) : null}
+      {boardMeta?.kind === 'pdf' && pdfTextSelect && engineRef.current
+        ? (() => {
+            const eng = engineRef.current!;
+            const paper = findPaperShape(eng);
+            return paper ? <PdfTextLayer engine={eng} paperId={paper.id} selectable={pdfTextSelect} /> : null;
+          })()
+        : null}
       <header className="file-bar" ref={fileBarRef}>
         <div className="island file-island" ref={fileIslandRef}>
           <button type="button" className="icon-btn" data-dismiss-edit title={t(locale, 'home')} aria-label={t(locale, 'home')} onClick={onBack}>
@@ -1612,19 +1666,6 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
             )}
             <div className="island-sep" />
           </span>
-          <button
-            type="button"
-            className="icon-btn"
-            data-commit-edit
-            title={t(locale, 'exportBoardHint')}
-            aria-label={t(locale, 'exportBoard')}
-            onClick={() => {
-              commitOpenEditors();
-              void exportBoardFile(boardId).then(res => { const msg = res === 'ok' ? t(readLocale(), 'shareCopied') : res === 'too_large' ? t(readLocale(), 'exportTooLarge') : t(readLocale(), 'error'); pushToast(msg); }).catch(() => { pushToast(t(readLocale(), 'error')); });
-            }}
-          >
-            <Icon name="download" />
-          </button>
           {boardMeta?.kind === 'pdf' ? (
             <button
               type="button"
@@ -1639,6 +1680,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
                 const name = boardTitle || 'document';
                 void exportPdfBoard(eng, name).then((r) => {
                   if (!r.ok) pushError(t(readLocale(), 'pdfExportFailed'));
+                  else pushToast(`${t(readLocale(), 'exportPdf')}: ${r.pages}`);
                 }).catch(() => {
                   pushError(t(readLocale(), 'pdfExportFailed'));
                 });
@@ -1647,6 +1689,19 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
               <Icon name="file" />
             </button>
           ) : null}
+          <button
+            type="button"
+            className="icon-btn"
+            data-commit-edit
+            title={t(locale, 'exportBoardHint')}
+            aria-label={t(locale, 'exportBoard')}
+            onClick={() => {
+              commitOpenEditors();
+              void exportBoardFile(boardId).then(res => { const msg = res === 'ok' ? t(readLocale(), 'shareCopied') : res === 'too_large' ? t(readLocale(), 'exportTooLarge') : t(readLocale(), 'error'); pushToast(msg); }).catch(() => { pushToast(t(readLocale(), 'error')); });
+            }}
+          >
+            <Icon name="download" />
+          </button>
           {ephemeral && (
             <>
               <div className="island-sep" />

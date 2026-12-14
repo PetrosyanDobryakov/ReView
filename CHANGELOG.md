@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+## 0.17.57
+
+### Vector-fresh zoom, real text selection, honest export
+
+- Imported pages now render at 3x, so handwriting stays crisp deep into
+  zoom. Storage stays content-addressed blobs; nothing touches the server.
+- Real text: every page extracts its text lines, and a new text mode in
+  the pager shows them as an invisible selectable layer over the sheet —
+  select and copy like in a reader, then flip back to draw. Toggle lives
+  next to the page stepper.
+- Export fixed where it actually hurt: the paper's own "Download PDF" on
+  a PDF board now builds the whole document with annotations (it used to
+  hand back the lone paper sheet — one page, no drawings). The file
+  island puts the document export first on PDF boards, and success toasts
+  the page count so a silent one-pager is impossible to miss.
+- Pager spacing polished so buttons no longer hug the island edge.
+
 ## 0.17.56
 
 ### Crash fix, pager placement, clickable PDF links

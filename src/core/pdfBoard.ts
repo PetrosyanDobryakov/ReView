@@ -1,5 +1,5 @@
 import type { Engine } from '../engine/Engine';
-import { fileToDocPages, type PdfPageLink } from './docImport';
+import { fileToDocPages, type PdfPageLink, type PdfPageText } from './docImport';
 import {
   addPage,
   addShape,
@@ -87,7 +87,8 @@ async function placePaper(
   engine: Engine,
   dataUrl: string,
   ratio: number,
-  pageLinks?: PdfPageLink[]
+  pageLinks?: PdfPageLink[],
+  pageText?: PdfPageText[]
 ): Promise<string | null> {
   const boardId = getCurrentBoardId();
   if (!storePageEmpty(currentPageId())) addPage();
@@ -101,7 +102,7 @@ async function placePaper(
   );
   if (!id || !engine.alive || getCurrentBoardId() !== boardId) return id;
   try {
-    const patches: { locked?: boolean; linksJson?: string } = { locked: true };
+    const patches: { locked?: boolean; linksJson?: string; textJson?: string } = { locked: true };
     const paper = engine.views.get(id);
     if (paper && pageLinks?.length) {
       const world = pageLinks
@@ -116,11 +117,23 @@ async function placePaper(
         .filter((l) => l.w > 1 && l.h > 1);
       if (world.length) patches.linksJson = JSON.stringify(world);
     }
+    if (pageText?.length) {
+      const lines = pageText.slice(0, 2000).filter((t) => t.text && t.w > 0 && t.h > 0 && t.size > 0);
+      if (lines.length) {
+        const json = JSON.stringify(lines);
+        if (json.length <= 262144) patches.textJson = json;
+      }
+    }
     patchShape(id, patches);
   } catch {
     /* paper stays usable — lock/links are best-effort */
   }
   return id;
+}
+
+/** Largest single-page doc in views — the paper sheet. Exported for overlays. */
+export function findPaperShape(engine: Engine): ShapeView | null {
+  return findPaper(engine);
 }
 
 /** True when no shape key lives on the given board page (store-level fact). */
@@ -249,12 +262,12 @@ export interface PdfImportResult {
 /** Import every page of a PDF file as locked paper sheets (appended at the end). */
 export async function importPdfFile(engine: Engine, file: File): Promise<PdfImportResult> {
   const boardId = getCurrentBoardId();
-  const { pages, ratio, truncated, links } = await fileToDocPages(file);
+  const { pages, ratio, truncated, links, text } = await fileToDocPages(file);
   if (getCurrentBoardId() !== boardId || !engine.alive) return { added: 0, truncated: false };
   let added = 0;
   for (let i = 0; i < pages.length; i++) {
     if (getCurrentBoardId() !== boardId || !engine.alive) break;
-    const id = await placePaper(engine, pages[i]!, ratio || PDF_PAGE_RATIO, links[i]);
+    const id = await placePaper(engine, pages[i]!, ratio || PDF_PAGE_RATIO, links[i], text[i]);
     if (id) added += 1;
   }
   return { added, truncated: Boolean(truncated) };

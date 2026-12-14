@@ -2559,17 +2559,42 @@ button.brand {
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-height: 44px;
+  padding: 6px 10px;
 }
 .pdf-pager-label {
   min-width: 64px;
+  padding: 0 4px;
   text-align: center;
   font-size: var(--chrome-type-label);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--chrome-text);
   user-select: none;
+}
+/* Transparent selectable PDF text over the paper sheet. Container-type size
+   makes cqw units track zoom without per-frame DOM writes. */
+.pdf-text-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  container-type: size;
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pdf-text-layer span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  overflow: hidden;
+  line-height: 1.15;
+  cursor: text;
+}
+.pdf-text-layer span::selection {
+  background: rgba(90, 150, 255, 0.45);
 }
 /* Inline emoji palette inside the style island (text tools). */
 .emoji-grid {

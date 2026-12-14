@@ -124,6 +124,8 @@ export interface ShapeView {
   page?: number;
   /** Clickable hyperlink regions on a doc paper sheet (JSON `DocLink[]`, world coords). */
   linksJson?: string;
+  /** Selectable text lines on a doc paper sheet (JSON `DocTextLine[]`, normalized 0..1). */
+  textJson?: string;
   locked?: boolean;
   /**
    * Persistent group id (Ctrl+G). Clicking a member selects the whole
@@ -418,6 +420,46 @@ export interface DocLink {
   w: number;
   h: number;
   url: string;
+}
+
+/** Selectable text line on a doc paper sheet (normalized 0..1, top-left origin). */
+export interface DocTextLine {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Font size as a fraction of page width. */
+  size: number;
+  text: string;
+}
+
+/** Parse the `textJson` field of a doc shape (never throws, capped). */
+export function parseDocText(v: Pick<ShapeView, 'textJson'>): DocTextLine[] {
+  const raw = v.textJson;
+  if (typeof raw !== 'string' || !raw) return [];
+  if (raw.length > 262144) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: DocTextLine[] = [];
+    for (const e of parsed.slice(0, 2000)) {
+      if (!e || typeof e !== 'object') continue;
+      const r = e as Record<string, unknown>;
+      const { x, y, w, h, size, text } = r;
+      if (
+        typeof x !== 'number' || typeof y !== 'number' ||
+        typeof w !== 'number' || typeof h !== 'number' ||
+        typeof size !== 'number' || typeof text !== 'string' ||
+        !Number.isFinite(x) || !Number.isFinite(y) ||
+        !Number.isFinite(w) || !Number.isFinite(h) ||
+        !Number.isFinite(size) || w <= 0 || h <= 0 || size <= 0 || !text
+      ) continue;
+      out.push({ x, y, w, h, size, text: text.slice(0, 500) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 /** Parse the `linksJson` field of a doc shape (never throws, capped). */
