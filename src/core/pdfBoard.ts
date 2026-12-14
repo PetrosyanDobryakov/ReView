@@ -1,7 +1,8 @@
 import type { Engine } from '../engine/Engine';
-import { fileToDocPages } from './docImport';
+import { fileToDocPages, type PdfPageLink } from './docImport';
 import {
   addPage,
+  addShape,
   board,
   currentPageId,
   getCurrentBoardId,
@@ -9,6 +10,7 @@ import {
   order,
   patchShape,
   readShape,
+  removeShapes,
   setCurrentPage,
 } from './store';
 import { docPageCount, docPageUrl, getImage, type ShapeBox, type ShapeView } from './shapes';
@@ -75,12 +77,18 @@ export function blankPageDataUrl(): string {
  * Put one paper sheet on the board: reuse the current page when the store
  * shows it empty, otherwise open a fresh board page first. The paper is
  * locked so it behaves like document paper instead of a draggable picture.
+ * Normalized hyperlink regions ride along as world-coord `linksJson`.
  *
  * NOTE: emptiness is read from the store, never from engine views — views
  * load lazily and misread a fresh board as "always empty", which used to
  * stack every imported page onto a single board page.
  */
-async function placePaper(engine: Engine, dataUrl: string, ratio: number): Promise<string | null> {
+async function placePaper(
+  engine: Engine,
+  dataUrl: string,
+  ratio: number,
+  pageLinks?: PdfPageLink[]
+): Promise<string | null> {
   const boardId = getCurrentBoardId();
   if (!storePageEmpty(currentPageId())) addPage();
   if (getCurrentBoardId() !== boardId) return null;
@@ -93,9 +101,24 @@ async function placePaper(engine: Engine, dataUrl: string, ratio: number): Promi
   );
   if (!id || !engine.alive || getCurrentBoardId() !== boardId) return id;
   try {
-    patchShape(id, { locked: true });
+    const patches: { locked?: boolean; linksJson?: string } = { locked: true };
+    const paper = engine.views.get(id);
+    if (paper && pageLinks?.length) {
+      const world = pageLinks
+        .slice(0, 200)
+        .map((l) => ({
+          x: paper.x + l.x * paper.w,
+          y: paper.y + l.y * paper.h,
+          w: l.w * paper.w,
+          h: l.h * paper.h,
+          url: l.url,
+        }))
+        .filter((l) => l.w > 1 && l.h > 1);
+      if (world.length) patches.linksJson = JSON.stringify(world);
+    }
+    patchShape(id, patches);
   } catch {
-    /* paper stays movable — never fail the import over the lock */
+    /* paper stays usable — lock/links are best-effort */
   }
   return id;
 }
@@ -169,24 +192,31 @@ export function healStackedPapers(engine: Engine): boolean {
       const sorted = [...keys].sort((a, b) => rank(a) - rank(b));
       for (let i = 1; i < sorted.length; i++) {
         const oldKey = sorted[i]!;
-        const m = board.get(oldKey);
-        if (!m) continue;
+        // Y.Map instances cannot move between keys (re-integrating an
+        // integrated type crashes), so snapshot the shape, copy it through
+        // addShape, and delete the original.
+        let snapshot: ShapeView | null = null;
+        try {
+          const m = board.get(oldKey);
+          if (!m) continue;
+          snapshot = readShape(m as never) as ShapeView;
+        } catch {
+          continue;
+        }
+        const at = order.toArray().indexOf(oldKey);
         addPage();
         if (getCurrentBoardId() !== boardId) break;
-        const newKey = `${currentPageId()}:${keyBareId(oldKey)}`;
-        board.set(newKey, m);
-        board.delete(oldKey);
         try {
+          const made = addShape({ ...snapshot, id: keyBareId(oldKey) }, currentPageId());
+          removeShapes([oldKey]);
+          // Keep the paper at the original z position, not on top.
           const arr = order.toArray();
-          const idx = arr.indexOf(oldKey);
-          if (idx >= 0) {
-            order.delete(idx, 1);
-            order.insert(idx, [newKey]);
-          } else {
-            order.push([newKey]);
-          }
+          const cur = arr.indexOf(made);
+          if (cur >= 0) order.delete(cur, 1);
+          const dst = at >= 0 ? Math.min(at, order.length) : order.length;
+          order.insert(dst, [made]);
         } catch {
-          /* order heals itself on sync */
+          continue;
         }
         healed = true;
       }
@@ -219,12 +249,12 @@ export interface PdfImportResult {
 /** Import every page of a PDF file as locked paper sheets (appended at the end). */
 export async function importPdfFile(engine: Engine, file: File): Promise<PdfImportResult> {
   const boardId = getCurrentBoardId();
-  const { pages, ratio, truncated } = await fileToDocPages(file);
+  const { pages, ratio, truncated, links } = await fileToDocPages(file);
   if (getCurrentBoardId() !== boardId || !engine.alive) return { added: 0, truncated: false };
   let added = 0;
-  for (const page of pages) {
+  for (let i = 0; i < pages.length; i++) {
     if (getCurrentBoardId() !== boardId || !engine.alive) break;
-    const id = await placePaper(engine, page, ratio || PDF_PAGE_RATIO);
+    const id = await placePaper(engine, pages[i]!, ratio || PDF_PAGE_RATIO, links[i]);
     if (id) added += 1;
   }
   return { added, truncated: Boolean(truncated) };

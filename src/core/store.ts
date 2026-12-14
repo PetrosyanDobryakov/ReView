@@ -1108,6 +1108,7 @@ export function readShape(m: Y.Map<unknown>): ShapeView {
       return arr?.map((x) => (typeof x === 'string' ? x : null));
     })(),
     page: m.get('page') as number | undefined,
+    linksJson: typeof m.get('linksJson') === 'string' ? ((m.get('linksJson') as string).slice(0, 65536) || undefined) : undefined,
     locked: m.get('locked') as boolean | undefined,
     cropX: m.get('cropX') as number | undefined,
     cropY: m.get('cropY') as number | undefined,
@@ -1234,6 +1235,9 @@ function createShapeYMap(v: ShapeView): Y.Map<unknown> {
     const arr = new Y.Array<unknown>();
     arr.insert(0, v.pageThumbs as unknown[]);
     m.set('pageThumbs', arr);
+  }
+  if (typeof v.linksJson === 'string' && v.linksJson) {
+    m.set('linksJson', v.linksJson.slice(0, 65536));
   }
   if (v.locked) m.set('locked', true);
   if (v.cropW !== undefined || v.cropH !== undefined) {

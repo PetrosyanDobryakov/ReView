@@ -3,7 +3,7 @@ import { perfHook } from '../core/perfHook';
 import { Camera } from './Camera';
 import { Grid } from './Grid';
 import * as store from '../core/store';
-import { COLORS, defaultFontSizeFor, docPageCount, docPageIndex, docPageStep, mediaUrl, TABLE_FONT, TEXT_FONT, TEXT_LINE_HEIGHT, BOARD_TYPEFACE, boardFont, containedInShape, cropFractions, uncroppedBox, restoreUncroppedBox, withAlpha, frameHeaderHeight, frameTitleLine, flashcardSideText, rollDieValue, parseThread, tableCellStyle, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W } from '../core/shapes';
+import { COLORS, defaultFontSizeFor, docPageCount, docPageIndex, docPageStep, mediaUrl, parseDocLinks, TABLE_FONT, TEXT_FONT, TEXT_LINE_HEIGHT, BOARD_TYPEFACE, boardFont, containedInShape, cropFractions, uncroppedBox, restoreUncroppedBox, withAlpha, frameHeaderHeight, frameTitleLine, flashcardSideText, rollDieValue, parseThread, tableCellStyle, TABLE_PILL_OUT, TABLE_PILL_R, TABLE_PILL_SPLIT, TEXT_TOOL_WRAP_W } from '../core/shapes';
 import {
   drawPenStroke,
   drawShape,
@@ -833,7 +833,11 @@ export class Engine {
    */
   private docMode = false;
   private docClip: ShapeBox | null = null;
-  private docClipStale = false;  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
+  private docClipStale = false;
+  /** Last pointer-down client coords (clean-click detection for doc links). */
+  private downClient: { x: number; y: number } | null = null;
+  /** URL currently under the cursor in document mode (cursor override state). */
+  private linkHoverUrl: string | null = null;  /** Stacking index into `store.order` — rebuilt on order changes for O(k log k) hit/paint sorts. */
   private orderIndex = new Map<string, number>();
   private orderIndexDirty = true;
 
@@ -1048,6 +1052,8 @@ export class Engine {
   setDocMode(on: boolean): void {
     if (this.docMode === on) return;
     this.docMode = on;
+    this.linkHoverUrl = null;
+    this.downClient = null;
     if (on) this.refreshDocClip();
     else this.docClip = null;
     this.dirty = true;
@@ -1080,6 +1086,67 @@ export class Engine {
       x: Math.min(Math.max(p.x, c.x), c.x + c.w),
       y: Math.min(Math.max(p.y, c.y), c.y + c.h),
     };
+  }
+
+  /** Hyperlink region of the topmost doc paper under a world point (doc mode). */
+  private docLinkAt(worldX: number, worldY: number): string | null {
+    if (!this.docMode) return null;
+    const hit = this.hitTest(worldX, worldY);
+    if (!hit) return null;
+    const v = this.views.get(hit);
+    if (!v || v.type !== 'doc' || docPageCount(v) !== 1) return null;
+    for (const l of parseDocLinks(v)) {
+      if (worldX >= l.x && worldX <= l.x + l.w && worldY >= l.y && worldY <= l.y + l.h) {
+        return l.url;
+      }
+    }
+    return null;
+  }
+
+  /** Clean click on a paper hyperlink opens it (tools still run normally). */
+  private tryOpenDocLink(e: PointerEvent): void {
+    try {
+      if (!this.docMode || this.editing) return;
+      if (this.tool.id !== 'select' && this.tool.id !== 'pan') return;
+      if (e.button !== 0) return;
+      const down = this.downClient;
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+      const info = this.pointerInfo(e);
+      const url = this.docLinkAt(info.world.x, info.world.y);
+      if (!url) return;
+      window.open(url, '_blank', 'noopener');
+    } catch {
+      /* links are best-effort */
+    }
+  }
+
+  /** Pointer cursor while hovering a paper hyperlink (doc mode). */
+  private syncDocLinkCursor(e: PointerEvent): void {
+    if (!this.docMode || this.pointerDown || this.editing) {
+      if (this.linkHoverUrl) {
+        this.linkHoverUrl = null;
+        this.setCursor(this.toolCursor());
+      }
+      return;
+    }
+    if (this.tool.id !== 'select' && this.tool.id !== 'pan') {
+      if (this.linkHoverUrl) {
+        this.linkHoverUrl = null;
+        this.setCursor(this.toolCursor());
+      }
+      return;
+    }
+    let url: string | null = null;
+    try {
+      const info = this.pointerInfo(e);
+      url = this.docLinkAt(info.world.x, info.world.y);
+    } catch {
+      url = null;
+    }
+    if (url !== this.linkHoverUrl) {
+      this.linkHoverUrl = url;
+      this.setCursor(url ? 'pointer' : this.toolCursor());
+    }
   }
 
   resetToPage(): void {
@@ -5130,6 +5197,7 @@ export class Engine {
     this.toolArmed = false;
     this.suppressToolUp = false;
     this.longPressFired = false;
+    this.downClient = { x: e.clientX, y: e.clientY };
 
     // Touch double-tap → edit (same as dblclick). Detect before arming tools.
     if (pType === 'touch' && e.button === 0 && this.lastTap && !this.editing) {
@@ -5187,8 +5255,7 @@ export class Engine {
       this.panLast = { x: e.clientX, y: e.clientY };
       this.camera.instant = true;
       this.setCursor('grabbing');
-      e.preventDefault();
-      return;
+      e.preventDefault();      return;
     }
     // Stylus eraser tip (W3C button 5) — temporary eraser without setTool abort.
     if (pType === 'pen' && e.button === 5) {
@@ -5411,6 +5478,8 @@ export class Engine {
         for (const ce of batch) this.dragTool.onMove(this, this.pointerInfo(ce));
       } else {
         this.tool.onHover(this, this.pointerInfo(e));
+        // Document hyperlinks get a pointer cursor on hover.
+        this.syncDocLinkCursor(e);
       }
     } catch (err) {
       console.error('[review] pointermove error:', err);
@@ -5565,6 +5634,8 @@ export class Engine {
       this.clearStylusEraserOverride();
       return;
     }
+    // Document hyperlinks open on a clean click; the tool still runs below.
+    this.tryOpenDocLink(e);
     if (!this.toolArmed) {
       this.lastTap = null;
       this.clearStylusEraserOverride();
@@ -5589,6 +5660,7 @@ export class Engine {
     } else if (e.pointerType === 'touch') {
       this.lastTap = null;
     }
+    this.downClient = null;
     this.dirty = true;
   };
 

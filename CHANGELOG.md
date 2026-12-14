@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+## 0.17.56
+
+### Crash fix, pager placement, clickable PDF links
+
+- Fixed the app-killing crash when switching tools: a state hook in the
+  style bar sat below an early return, so React saw a different hook count
+  whenever the bar appeared or disappeared. The hook now lives with the
+  others above the return, and the remaining views were audited for the
+  same pattern — clean.
+- The PDF pager moved to the bottom-left: the minimap toggle lives
+  bottom-right and used to cover it.
+- Imported PDFs keep their hyperlinks: link annotations are extracted per
+  page, ride the paper shape as world-coord rects (synced to collaborators
+  like any shape field), and open in a new tab on a clean click with the
+  select or hand tool; hovering a link shows a pointer cursor. Export stays
+  raster, so links flatten on save — like printing to paper.
+
 ## 0.17.55
 
 ### PDF is a real document now, text learned lists and emoji

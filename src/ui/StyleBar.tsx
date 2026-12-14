@@ -501,6 +501,8 @@ export function StyleBar({
   const want =
     showEraser || showPenStyle || showOpacity || showFlash || showDie || showStampSize || (!mixedMulti && (showFill || showStroke || showText));
   const shown = useExitPresence(want, MOTION.enter);
+  /** Emoji palette open state — lives with the other hooks (never below the early return). */
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const flags = mixedMulti
     ? {
         showEraser,
@@ -733,7 +735,6 @@ export function StyleBar({
     onSyncEditFormat?.(editor, editTarget?.color ?? text.color);
   };
 
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const listActive: 'bullet' | 'ordered' | null = editing
     ? (() => {
         try {

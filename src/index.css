@@ -2550,10 +2550,11 @@ button.brand {
   margin-left: 8px;
   vertical-align: 1px;
 }
-/* PDF document pager: ‹ N / M › floating island, bottom-right of the canvas. */
+/* PDF document pager: ‹ N / M › floating island, bottom-left of the canvas
+   (bottom-right is taken by the minimap toggle). */
 .pdf-pager {
   position: fixed;
-  right: 12px;
+  left: 12px;
   bottom: 16px;
   z-index: 30;
   display: flex;

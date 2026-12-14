@@ -122,6 +122,8 @@ export interface ShapeView {
   pageBlobs?: string[];
   pageThumbs?: Array<string | null>;
   page?: number;
+  /** Clickable hyperlink regions on a doc paper sheet (JSON `DocLink[]`, world coords). */
+  linksJson?: string;
   locked?: boolean;
   /**
    * Persistent group id (Ctrl+G). Clicking a member selects the whole
@@ -407,6 +409,44 @@ export function docPageIndex(page: number | null | undefined, count: number): nu
 /** Page count of a doc shape: legacy dataURL pages or content-addressed page blobs. */
 export function docPageCount(v: Pick<ShapeView, 'pages' | 'pageBlobs'>): number {
   return Math.max(v.pages?.length ?? 0, v.pageBlobs?.length ?? 0);
+}
+
+/** Clickable hyperlink region on a doc paper sheet (world coords + URL). */
+export interface DocLink {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  url: string;
+}
+
+/** Parse the `linksJson` field of a doc shape (never throws, capped). */
+export function parseDocLinks(v: Pick<ShapeView, 'linksJson'>): DocLink[] {
+  const raw = v.linksJson;
+  if (typeof raw !== 'string' || !raw) return [];
+  if (raw.length > 65536) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: DocLink[] = [];
+    for (const e of parsed.slice(0, 200)) {
+      if (!e || typeof e !== 'object') continue;
+      const r = e as Record<string, unknown>;
+      const x = r.x, y = r.y, w = r.w, h = r.h, url = r.url;
+      if (
+        typeof x !== 'number' || typeof y !== 'number' ||
+        typeof w !== 'number' || typeof h !== 'number' ||
+        !Number.isFinite(x) || !Number.isFinite(y) ||
+        !Number.isFinite(w) || !Number.isFinite(h) ||
+        w <= 0 || h <= 0 || typeof url !== 'string'
+      ) continue;
+      if (!/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) continue;
+      out.push({ x, y, w, h, url: url.slice(0, 2000) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 /**
