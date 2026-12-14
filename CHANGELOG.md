@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+## 0.17.61
+
+### Steady link cursor, auto text-select, searchable export
+
+- Fixed the flickering link cursor properly: the select tool repaints a
+  'move' cursor on every hover, so ours is now enforced on every pointer
+  event instead of only on transitions. Pointer means clickable again.
+- Text selection no longer needs a mode button: with the select tool
+  armed, the paper's text layer is automatically selectable, and a clean
+  click on linked text opens the link (drag still selects). Drawing tools
+  keep the raw canvas, so ink never breaks on words.
+- Exported PDFs are now searchable documents, not flat pictures: each page
+  embeds its extracted text as an invisible layer (Helvetica, UTF-16BE for
+  non-Latin), so find and copy work in any reader while the page looks
+  exactly like the raster.
+
 ## 0.17.60
 
 ### Link hover you can actually feel

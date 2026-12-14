@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { Engine } from '../engine/Engine';
-import { parseDocText } from '../core/shapes';
+import { parseDocLinks, parseDocText } from '../core/shapes';
 
 /**
- * Transparent, selectable PDF text over the paper sheet (document mode).
- * Lines come from the import's text extraction, positioned in % of the
- * sheet; container-query units keep type scaled through zoom without
- * touching the DOM per frame. The parent toggles pointer events between
- * draw mode (none — tools work) and text-select mode (auto — real
- * selection and copy).
+ * Selectable PDF text over the paper sheet (document mode). Lines come from
+ * the import's text extraction, positioned in % of the sheet; container-query
+ * units keep type scaled through zoom without touching the DOM per frame.
+ * Shown only with the select tool armed: drawing tools need the raw canvas.
+ * A clean click on linked text opens the link (mirrors the canvas handler,
+ * which the overlay otherwise shadows).
  */
 export function PdfTextLayer({
   engine,
@@ -20,6 +20,7 @@ export function PdfTextLayer({
   selectable: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const downRef = useRef<{ x: number; y: number } | null>(null);
   const lines = useMemo(() => {
     const v = engine.views.get(paperId);
     if (!v || v.type !== 'doc') return [];
@@ -48,12 +49,37 @@ export function PdfTextLayer({
   }, [engine, paperId]);
 
   if (!lines.length) return null;
+  const openLinkAt = (clientX: number, clientY: number): boolean => {
+    try {
+      const w = engine.worldAtClient(clientX, clientY);
+      const v = engine.views.get(paperId);
+      if (!v || v.type !== 'doc') return false;
+      for (const l of parseDocLinks(v)) {
+        if (w.x >= l.x && w.x <= l.x + l.w && w.y >= l.y && w.y <= l.y + l.h) {
+          window.open(l.url, '_blank', 'noopener');
+          return true;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return false;
+  };
   return (
     <div
       ref={rootRef}
       className="pdf-text-layer"
       style={{ pointerEvents: selectable ? 'auto' : 'none' }}
       aria-hidden={!selectable}
+      onMouseDown={(e) => {
+        downRef.current = { x: e.clientX, y: e.clientY };
+      }}
+      onMouseUp={(e) => {
+        const down = downRef.current;
+        downRef.current = null;
+        if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+        openLinkAt(e.clientX, e.clientY);
+      }}
     >
       {lines.map((l, i) => (
         <span

@@ -1150,6 +1150,15 @@ export class Engine {
       }
       return;
     }
+    // Pointer means clickable: only the tools that open links on click.
+    if (this.tool.id !== 'select' && this.tool.id !== 'pan') {
+      if (this.linkHoverUrl) {
+        this.linkHoverUrl = null;
+        this.linkHoverRects = null;
+        this.setCursor(this.toolCursor());
+      }
+      return;
+    }
     let regions: DocLink[] | null = null;
     try {
       const info = this.pointerInfo(e);
@@ -1159,12 +1168,12 @@ export class Engine {
       regions = null;
     }
     const url = regions?.[0]?.url ?? null;
-    if (url !== this.linkHoverUrl) {
-      this.linkHoverUrl = url;
-      this.linkHoverRects = regions;
-      this.setCursor(url ? 'pointer' : this.toolCursor());
-      this.dirty = true;
-    }
+    // Enforced every event: the select tool repaints a 'move' cursor on each
+    // hover, so setting ours only on transitions flickers and dies.
+    this.linkHoverUrl = url;
+    this.linkHoverRects = regions;
+    this.setCursor(url ? 'pointer' : this.toolCursor());
+    if (url) this.dirty = true;
   }
 
   resetToPage(): void {

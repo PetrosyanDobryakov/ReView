@@ -783,8 +783,77 @@ export function jpegToPdf(jpeg: Uint8Array, width: number, height: number): Uint
   return jpegsToPdf([{ jpeg, width, height }]);
 }
 
+export interface PdfExportTextLine {
+  /** Normalized 0..1 from the top-left of the page. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Font size as a fraction of page width. */
+  size: number;
+  text: string;
+}
+
+/** Encode a JS string as a PDF string object: ASCII literal, else UTF-16BE hex. */
+function pdfTextString(s: string): string {
+  let ascii = true;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    if ((cp < 32 || cp > 126) && cp !== 9 && cp !== 10 && cp !== 13) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    return (
+      '(' +
+      s
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
+        .replace(/\n/g, '\\n') +
+      ')'
+    );
+  }
+  let hex = 'FEFF';
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    if (cp <= 0xffff) {
+      hex += cp.toString(16).padStart(4, '0').toUpperCase();
+    } else {
+      const v = cp - 0x10000;
+      hex +=
+        (0xd800 + (v >> 10)).toString(16).padStart(4, '0').toUpperCase() +
+        (0xdc00 + (v & 0x3ff)).toString(16).padStart(4, '0').toUpperCase();
+    }
+  }
+  return '<' + hex + '>';
+}
+
+/**
+ * Invisible but selectable/searchable text over a raster page (the classic
+ * scanned-document pattern): rendering mode 3 draws nothing, yet viewers
+ * index and copy the underlying Unicode. Positions approximate the import's
+ * extraction — good enough for find and copy.
+ */
+function pdfInvisibleText(lines: PdfExportTextLine[] | undefined, w: number, h: number): string {
+  if (!lines?.length) return '';
+  const parts: string[] = [];
+  for (const l of lines.slice(0, 1500)) {
+    if (!l.text || !(l.w > 0) || !(l.h > 0) || !(l.size > 0)) continue;
+    const size = Math.min(200, Math.max(1, l.size * w));
+    const x = Math.max(0, Math.min(w, l.x * w));
+    const baseline = Math.max(0, Math.min(h, (l.y + l.h) * h));
+    const y = h - baseline;
+    parts.push(`BT /F1 ${size.toFixed(2)} Tf 3 Tr ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfTextString(l.text)} Tj ET\n`);
+  }
+  return parts.join('');
+}
+
 /** Build a multi-page PDF, one full-bleed JPEG per page. No external deps. */
-export function jpegsToPdf(pages: Array<{ jpeg: Uint8Array; width: number; height: number }>): Uint8Array {
+export function jpegsToPdf(
+  pages: Array<{ jpeg: Uint8Array; width: number; height: number; text?: PdfExportTextLine[] }>
+): Uint8Array {
   const encoder = new TextEncoder();
   const objects: string[] = [];
   const add = (body: string) => {
@@ -793,16 +862,21 @@ export function jpegsToPdf(pages: Array<{ jpeg: Uint8Array; width: number; heigh
   };
   const kids: number[] = [];
   const streams: Uint8Array[] = [];
+  // Stock Helvetica needs no embedding; rendering mode 3 keeps it invisible.
+  const fontObj = add(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`);
   for (const [i, p] of pages.entries()) {
     const imgObj = add(
       `<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`
     );
     streams[imgObj] = p.jpeg;
-    const contentStream = `q ${p.width} 0 0 ${p.height} 0 0 cm /Im${i} Do Q\n`;
+    const textPart = pdfInvisibleText(p.text, p.width, p.height);
+    const contentStream = `q ${p.width} 0 0 ${p.height} 0 0 cm /Im${i} Do Q\n${textPart}`;
     const contents = add(
       `<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream`
     );
-    const resources = add(`<< /ProcSet [/PDF /ImageC] /XObject << /Im${i} ${imgObj} 0 R >> >>`);
+    const resources = add(
+      `<< /ProcSet [/PDF /Text /ImageC] /Font << /F1 ${fontObj} 0 R >> /XObject << /Im${i} ${imgObj} 0 R >> >>`
+    );
     const page = add(
       `<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${p.width} ${p.height}] /Contents ${contents} 0 R /Resources ${resources} 0 R >>`
     );

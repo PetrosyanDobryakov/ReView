@@ -13,7 +13,7 @@ import {
   removeShapes,
   setCurrentPage,
 } from './store';
-import { docPageCount, docPageUrl, getImage, type ShapeView } from './shapes';
+import { docPageCount, docPageUrl, getImage, parseDocText, type ShapeView } from './shapes';
 import { jpegsToPdf } from './exportVector';
 
 /**
@@ -372,7 +372,12 @@ export async function exportPdfBoard(engine: Engine, boardName: string): Promise
   const pages = listPages();
   if (!pages.length) return { ok: false, pages: 0 };
   const savedPage = currentPageId();
-  const rendered: Array<{ jpeg: Uint8Array; width: number; height: number }> = [];
+  const rendered: Array<{
+    jpeg: Uint8Array;
+    width: number;
+    height: number;
+    text?: Array<{ x: number; y: number; w: number; h: number; size: number; text: string }>;
+  }> = [];
   let skipped = 0;
   try {
     for (const pid of pages) {
@@ -417,6 +422,18 @@ export async function exportPdfBoard(engine: Engine, boardName: string): Promise
           jpeg: new Uint8Array(await result.blob.arrayBuffer()),
           width: result.width,
           height: result.height,
+          // Text is normalized to the paper; the raster has a 4-unit pad
+          // around it, so rebase to box coords before embedding.
+          text: paper
+            ? parseDocText(paper).map((l) => ({
+                x: (l.x * paper.w + 4) / (paper.w + 8),
+                y: (l.y * paper.h + 4) / (paper.h + 8),
+                w: (l.w * paper.w) / (paper.w + 8),
+                h: (l.h * paper.h) / (paper.h + 8),
+                size: (l.size * paper.w) / (paper.w + 8),
+                text: l.text,
+              }))
+            : undefined,
         });
       } catch {
         skipped += 1;
