@@ -506,6 +506,12 @@ const HANDLE_POS: Record<HandleId, [number, number]> = {
 export const EXPORT_MAX_SIDE = 8192;
 export const EXPORT_MAX_AREA = 64_000_000;
 
+/**
+ * Snap anchors skipped on documents: dense text everywhere makes every drag
+ * magnetic. Photos still snap to photos; text-like shapes stop pulling.
+ */
+const DOC_SNAP_SKIP: ReadonlySet<string> = new Set(['text', 'sticky', 'comment', 'flashcard', 'table']);
+
 /** True when a raster export of this box at this scale would exceed the cap. */
 export function exceedsExportCap(box: ShapeBox, scale: number): boolean {
   const pad = 4;
@@ -1072,6 +1078,58 @@ export class Engine {
     return this.docMode;
   }
 
+  /** Paper bounds for clamping (doc mode; null on endless boards). */
+  docBounds(): ShapeBox | null {
+    return this.docMode ? this.docClip : null;
+  }
+
+  /**
+   * Shrink a move delta so every moved box stays inside the paper sheet
+   * (doc mode). Shapes larger than the sheet keep the requested delta.
+   */
+  clampDeltaToDoc(
+    dx: number,
+    dy: number,
+    shapes: Iterable<Pick<ShapeView, 'x' | 'y' | 'w' | 'h' | 'points' | 'locked' | 'type' | 'fromId' | 'toId' | 'rotation'>>
+  ): [number, number] {
+    const c = this.docMode ? this.docClip : null;
+    if (!c) return [dx, dy];
+    let loX = -Infinity;
+    let hiX = Infinity;
+    let loY = -Infinity;
+    let hiY = Infinity;
+    let any = false;
+    for (const o of shapes) {
+      if (o.locked) continue;
+      if (o.type === 'arrow' && o.fromId && o.toId) continue;
+      const b = this.spatialBox(o as ShapeView);
+      loX = Math.max(loX, c.x - b.x);
+      hiX = Math.min(hiX, c.x + c.w - (b.x + b.w));
+      loY = Math.max(loY, c.y - b.y);
+      hiY = Math.min(hiY, c.y + c.h - (b.y + b.h));
+      any = true;
+    }
+    if (!any) return [dx, dy];
+    if (loX <= hiX) dx = Math.min(Math.max(dx, loX), hiX);
+    if (loY <= hiY) dy = Math.min(Math.max(dy, loY), hiY);
+    return [dx, dy];
+  }
+
+  /**
+   * Fit a placement box (center + size) inside the paper sheet (doc mode):
+   * shrink oversized media, then clamp position with a small margin.
+   */
+  fitBoxInDoc(cx: number, cy: number, w: number, h: number): { x: number; y: number; w: number; h: number } {
+    const c = this.docMode ? this.docClip : null;
+    if (!c) return { x: cx - w / 2, y: cy - h / 2, w, h };
+    const s = Math.min(1, (c.w - 16) / Math.max(1, w), (c.h - 16) / Math.max(1, h));
+    w = Math.max(1, w * s);
+    h = Math.max(1, h * s);
+    const x = w >= c.w - 16 ? c.x + 8 : Math.min(Math.max(cx - w / 2, c.x + 8), c.x + c.w - 8 - w);
+    const y = h >= c.h - 16 ? c.y + 8 : Math.min(Math.max(cy - h / 2, c.y + 8), c.y + c.h - 8 - h);
+    return { x, y, w, h };
+  }
+
   /** Largest single-page doc in views is the paper sheet. */
   private refreshDocClip(): void {
     if (!this.docMode) {
@@ -1173,12 +1231,22 @@ export class Engine {
       regions = null;
     }
     const url = regions?.[0]?.url ?? null;
-    // Enforced every event: the select tool repaints a 'move' cursor on each
-    // hover, so setting ours only on transitions flickers and dies.
+    if (!url) {
+      // Off the link: touch the cursor only if we overrode it, so resize
+      // handles, ports and other hover chrome keep their own cursor.
+      if (this.linkHoverUrl) {
+        this.linkHoverUrl = null;
+        this.linkHoverRects = null;
+        this.setCursor(this.toolCursor());
+      }
+      return;
+    }
+    // On a link: enforce every event — the select tool repaints its own
+    // cursor on each hover, so transition-only updates flicker and die.
     this.linkHoverUrl = url;
     this.linkHoverRects = regions;
-    this.setCursor(url ? 'pointer' : this.toolCursor());
-    if (url) this.dirty = true;
+    this.setCursor('pointer');
+    this.dirty = true;
   }
 
   resetToPage(): void {
@@ -2223,6 +2291,10 @@ export class Engine {
     const out: ShapeBox[] = [];
     for (const [id, v] of this.views) {
       if (originals.has(id) || riderSkip.has(id)) continue;
+      // Document mode: dense homework text makes every drag magnetic.
+      // Text-like shapes stop being anchors (photos still snap to photos),
+      // while everything still moves and snaps as before.
+      if (this.docMode && DOC_SNAP_SKIP.has(v.type)) continue;
       out.push(visualBox(v));
     }
     return out;
@@ -2254,7 +2326,10 @@ export class Engine {
       selected.length >= 2
         ? []
         : [...this.views.values()].filter(
-            (v) => !this.selection.has(v.id) && store.isOnActivePage(v.id)
+            (v) =>
+              !this.selection.has(v.id) &&
+              store.isOnActivePage(v.id) &&
+              !(this.docMode && DOC_SNAP_SKIP.has(v.type))
           );
     let patches: Array<[string, Partial<ShapeView>]> = [];
     if (kind === 'centerH' || kind === 'centerV' || kind === 'left' || kind === 'right' || kind === 'top' || kind === 'bottom') {
@@ -2455,7 +2530,17 @@ export class Engine {
   }
 
   private resolvePastePos(explicit?: { x: number; y: number }): { x: number; y: number } {
-    return explicit ?? this.consumePasteAnchor() ?? { x: this.camera.x, y: this.camera.y };
+    const p = explicit ?? this.consumePasteAnchor() ?? { x: this.camera.x, y: this.camera.y };
+    // Pastes land where the camera looks — on a document that can be the
+    // void outside the sheet, so pull the anchor back onto the paper.
+    if (this.docMode && this.docClip && !explicit) {
+      const c = this.docClip;
+      return {
+        x: Math.min(Math.max(p.x, c.x), c.x + c.w),
+        y: Math.min(Math.max(p.y, c.y), c.y + c.h),
+      };
+    }
+    return p;
   }
 
   private writeClipboardMarker(): void {
@@ -3039,13 +3124,14 @@ export class Engine {
         const h = Math.max(1, sh * showScale);
         const media = await this.mediaFields(src);
         if (!this.alive || store.getCurrentBoardId() !== boardId) return;
+        const placed = this.fitBoxInDoc(pos.x, pos.y, w, h);
         const id = store.addShape(
           {
             type: 'image',
-            x: pos.x - w / 2,
-            y: pos.y - h / 2,
-            w,
-            h,
+            x: placed.x,
+            y: placed.y,
+            w: placed.w,
+            h: placed.h,
             fill: 'transparent',
             stroke: 'transparent',
             strokeWidth: 0,
@@ -3094,13 +3180,14 @@ export class Engine {
         const h = Math.max(1, vh * showScale);
         const media = await this.mediaFields(src);
         if (!this.alive || store.getCurrentBoardId() !== boardId) return;
+        const placed = this.fitBoxInDoc(pos.x, pos.y, w, h);
         const id = store.addShape(
           {
             type: 'video',
-            x: pos.x - w / 2,
-            y: pos.y - h / 2,
-            w,
-            h,
+            x: placed.x,
+            y: placed.y,
+            w: placed.w,
+            h: placed.h,
             fill: 'transparent',
             stroke: 'transparent',
             strokeWidth: 0,
@@ -3161,13 +3248,14 @@ export class Engine {
         const h = AUDIO_CARD_H;
         const media = await this.mediaFields(src);
         if (!this.alive || store.getCurrentBoardId() !== boardId) return;
+        const placed = this.fitBoxInDoc(pos.x, pos.y, w, h);
         const id = store.addShape(
           {
             type: 'audio',
-            x: pos.x - w / 2,
-            y: pos.y - h / 2,
-            w,
-            h,
+            x: placed.x,
+            y: placed.y,
+            w: placed.w,
+            h: placed.h,
             fill: 'transparent',
             stroke: 'transparent',
             strokeWidth: 0,
@@ -4459,6 +4547,13 @@ export class Engine {
   openTextEditorAt(x: number, y: number, fontSize: number, color: string): void {
     // ponytail: never mutate stored color — editor shows displayInk via TextOverlay
     const editorColor = color;
+    // Document mode: new text starts fully on the sheet, not hanging past it.
+    if (this.docMode && this.docClip) {
+      const c = this.docClip;
+      const w = Math.min(TEXT_TOOL_WRAP_W, c.w);
+      x = Math.min(Math.max(x, c.x), c.x + c.w - w);
+      y = Math.min(Math.max(y, c.y), c.y + c.h);
+    }
     // ponytail: same replace-guard as openTextEditor — commit current text first.
     if (this.editing) this.events.onRequestCommitText?.();
     const fmt = settings.text;
@@ -6086,6 +6181,9 @@ export class Engine {
       if (!store.isOnActivePage(id)) continue;
       const v = this.views.get(id);
       if (!v) continue;
+      // Document mode: the locked paper is background — lassos gather
+      // annotations only, never the sheet itself.
+      if (this.docMode && v.locked && v.type === 'doc') continue;
       if (v.type === 'pen' && v.points && v.points.length >= 2) {
         if (polylineHitsPolygon(v.points, pts)) ids.push(id);
         continue;
@@ -6473,8 +6571,16 @@ export class Engine {
     if (e.key.startsWith('Arrow') && this.selection.size) {
       e.preventDefault();
       const step = e.shiftKey ? 10 : 1;
-      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      let dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      let dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      if (this.docMode) {
+        const shapes: ShapeView[] = [];
+        for (const id of this.selection) {
+          const v = this.views.get(id);
+          if (v && !v.locked) shapes.push(v);
+        }
+        [dx, dy] = this.clampDeltaToDoc(dx, dy, shapes);
+      }
       this.translateSelection(dx, dy);
       return;
     }

@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 0.17.63
+
+### Paper stops eating selection, drags stay on the sheet
+
+- The locked paper no longer hijacks selection: clicks and drags pass
+  through it to annotations (or empty canvas), and marquee/lasso gather
+  everything except the sheet. Single-shape features (arrow waypoints,
+  table dividers, resize handles) work again because the paper is no
+  longer a phantom second selection. Menus and link clicks still resolve
+  the paper itself.
+- Drags, arrow-key nudges and pasted media are clamped to the sheet in
+  document mode — objects can no longer be shoved off the page; oversized
+  screenshots shrink to fit on drop.
+- Photo-to-photo centering keeps working while text-to-text magnetic
+  snapping is gone on documents, and single-shape align ignores text
+  anchors. Resize-handle cursors are no longer overridden by the link
+  hover logic.
+
 ## 0.17.62
 
 ### Marquee works on paper, text mode back on its button

@@ -440,7 +440,15 @@ export class SelectTool extends Tool {
         }
       }
     }
-    const hit = engine.hitTest(p.world.x, p.world.y);
+    const rawHit = engine.hitTest(p.world.x, p.world.y);
+    // Document mode: the locked paper is background, not a pick target —
+    // plain clicks and drags pass straight through to annotations (or empty
+    // canvas). Right-click menus and link clicks resolve the paper separately.
+    let hit: string | null = rawHit;
+    if (hit && engine.docModeOn()) {
+      const hv = engine.views.get(hit);
+      if (hv && hv.locked && hv.type === 'doc') hit = null;
+    }
     const bounds = engine.selectionBounds();
     const insideBounds =
       !!bounds &&
@@ -686,6 +694,9 @@ export class SelectTool extends Tool {
       } else {
         engine.clearSnapGuides();
       }
+      // Document mode: the paper is the world edge — shrink the delta so
+      // dragged boxes stay on the sheet instead of sliding off it.
+      [dx, dy] = engine.clampDeltaToDoc(dx, dy, [...this.originals.values(), ...this.stuck.values()]);
       const patches: Array<[string, Partial<ShapeView>]> = [];
       const movingHosts = new Set<string>();
       for (const [id, o] of [...this.originals, ...this.stuck]) {
@@ -784,6 +795,9 @@ export class SelectTool extends Tool {
           if (!store.isOnActivePage(id)) continue;
           const v = engine.views.get(id);
           if (!v) continue;
+          // Document mode: the locked paper is background — marquees gather
+          // annotations only, never the sheet itself.
+          if (engine.docModeOn() && v.locked && v.type === 'doc') continue;
           const b = visualBox(v);
           if (intersects(b, this.marquee)) ids.push(id);
         }
