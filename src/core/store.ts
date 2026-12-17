@@ -4,7 +4,7 @@ import { COLORS, defaultFontSizeFor, docPageIndex, shapeHasTextField, relativeLu
 import type { ShapeView, ShapeType } from '../core/shapes';
 import { bumpBoardUpdated, flushBoardUpdated, getBoard, isBoardPersistedLocally } from '../core/boards';
 import { loadUser } from './user';
-import { readPrefs } from '../core/prefs';
+import { readPrefs, writePrefs, readBoardPaper, writeBoardPaper, readBoardGrid, writeBoardGrid } from '../core/prefs';
 import { attachSync, detachSync, fetchBlobFromPeers, hasDistinctRemoteCollaborators, hasRemoteCollaborators, isAwarenessLeader, onPeerLinkOpen, publishBoardView, publishDraft, publishErasePreview, publishSelection, setBlobSource } from '../net';
 import { attachDesktopMirror } from './desktopBoards';
 import { flushIndexedDbPersistence, withIdbTimeout } from './idbFlush';
@@ -838,13 +838,35 @@ export function metaKind(): 'pdf' | null {
 }
 
 /**
- * Paper color for this client. Local prefs override synced meta so collaborators
- * can keep different papers on the same board.
+ * Paper color for this client. Resolution order:
+ *  1. this board's own paper (per-board look, this device only)
+ *  2. PDF documents are always white — decided here, never by writing the
+ *     global pref, so leaving a document can't paint the next board white
+ *  3. the global local pref (collaborators may differ from synced meta)
+ *  4. synced meta `bg`
  */
 export function viewPaperBg(): string {
-  const local = readPrefs().paperBg;
+  const prefs = readPrefs();
+  if (prefs.perBoardLook && currentBoardId) {
+    const own = readBoardPaper(currentBoardId);
+    if (own) return PAPER_MIGRATE[own] ?? own;
+  }
+  if (metaKind() === 'pdf') return '#ffffff';
+  const local = prefs.paperBg;
   if (typeof local === 'string') return PAPER_MIGRATE[local] ?? local;
   return metaBg();
+}
+
+/**
+ * Persist a paper pick: per-board entry when per-board look is on and a
+ * board is open, otherwise the global pref (the pre-existing behaviour).
+ */
+export function writeViewPaperBg(value: string): void {
+  if (readPrefs().perBoardLook && currentBoardId) {
+    writeBoardPaper(currentBoardId, value);
+  } else {
+    writePrefs({ paperBg: value });
+  }
 }
 
 export function migratePaper(): void {
@@ -934,6 +956,27 @@ export function migratePointsSpace(): void {
 
 export function metaGrid(): boolean {
   return (meta.get('grid') as boolean) ?? true;
+}
+
+/**
+ * Grid visibility for this client: the board's own toggle when per-board
+ * look is on, otherwise the synced meta value shared with collaborators.
+ */
+export function viewGridOn(): boolean {
+  if (readPrefs().perBoardLook && currentBoardId) {
+    const own = readBoardGrid(currentBoardId);
+    if (own !== null) return own;
+  }
+  return metaGrid();
+}
+
+/** Persist a grid pick (per-board entry, or synced meta when look is off). */
+export function writeViewGrid(on: boolean): void {
+  if (readPrefs().perBoardLook && currentBoardId) {
+    writeBoardGrid(currentBoardId, on);
+  } else {
+    setMeta({ grid: on });
+  }
 }
 
 function ensurePages(): void {

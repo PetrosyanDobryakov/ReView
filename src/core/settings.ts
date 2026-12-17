@@ -88,6 +88,8 @@ export const settings: { pen: PenSettings; shape: ShapeSettings; text: TextSetti
 };
 
 const STORAGE_KEY = 'review-tool-settings';
+/** Board whose tool snapshot is live (per-board look); null = global set. */
+let activeToolBoardId: string | null = null;
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -99,6 +101,10 @@ function persist(): void {
   } catch {
     /* ignore */
   }
+  // Per-board look: the open board's snapshot rides along so a crash or
+  // board switch never loses the last pen/paper tweak (written again on
+  // deactivation by setActiveToolBoard).
+  if (activeToolBoardId) writeBoardTools(activeToolBoardId);
   try {
     import('./userProfile').then((m) => m.persistUserProfile());
   } catch {
@@ -106,13 +112,7 @@ function persist(): void {
   }
 }
 
-function restore(): void {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return;
-    const bag = parsed as Record<string, unknown>;
+function applySettingsBag(bag: Record<string, unknown>): void {
     if (bag.pen && typeof bag.pen === 'object') {
       const p = bag.pen as Record<string, unknown>;
       if (typeof p.color === 'string') settings.pen.color = p.color;
@@ -164,6 +164,15 @@ function restore(): void {
       const st = bag.stamp as Record<string, unknown>;
       if (typeof st.size === 'number' && st.size >= 16 && st.size <= 160) settings.stamp.size = st.size;
     }
+}
+
+function restore(): void {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    applySettingsBag(parsed as Record<string, unknown>);
   } catch {
     /* ignore */
   }
@@ -222,6 +231,65 @@ export function onSettingsChange(l: Listener): () => void {
   return () => {
     listeners.delete(l);
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-board tool snapshots (per-board look). Entering a board swaps  */
+/* in its remembered pen/shape/text/eraser/stamp set; leaving saves.  */
+/* A board without an entry seeds from the current set, so switching  */
+/* boards mid-session keeps continuity until values diverge.          */
+/* ------------------------------------------------------------------ */
+
+function boardToolsKey(boardId: string): string {
+  return `${STORAGE_KEY}-${boardId}`;
+}
+
+function writeBoardTools(boardId: string): void {
+  try {
+    localStorage.setItem(boardToolsKey(boardId), JSON.stringify(settings));
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadBoardTools(boardId: string): boolean {
+  try {
+    const raw = localStorage.getItem(boardToolsKey(boardId));
+    if (!raw) return false;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return false;
+    applySettingsBag(parsed as Record<string, unknown>);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Point the live tool settings at a board (null = back to the global set).
+ * The outgoing board's snapshot is saved first; the incoming board loads
+ * its own entry when one exists.
+ */
+export function setActiveToolBoard(boardId: string | null): void {
+  if (activeToolBoardId === boardId) return;
+  if (activeToolBoardId) writeBoardTools(activeToolBoardId);
+  activeToolBoardId = boardId;
+  if (boardId && !loadBoardTools(boardId)) writeBoardTools(boardId);
+  emit();
+}
+
+export function activeToolBoard(): string | null {
+  return activeToolBoardId;
+}
+
+/** Drop a board's tool snapshot (board deleted from Home). */
+export function clearBoardToolSettings(boardId: string): void {
+  try {
+    localStorage.removeItem(boardToolsKey(boardId));
+  } catch {
+    /* ignore */
+  }
+  if (activeToolBoardId === boardId) activeToolBoardId = null;
 }
 
 export type SettingsSnapshot = typeof settings;

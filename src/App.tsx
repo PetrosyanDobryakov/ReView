@@ -28,8 +28,6 @@ import {
   pauseBoardView,
   patchShape,
   meta,
-  metaBg,
-  metaGrid,
   metaTitle,
   metaOwnerId,
   viewPaperBg,
@@ -45,6 +43,9 @@ import {
   setCurrentPage,
   addPage,
   metaKind,
+  viewGridOn,
+  writeViewPaperBg,
+  writeViewGrid,
   currentPageId,
   getCurrentBoardId,
   iOwnBoard,
@@ -68,8 +69,8 @@ import {
 import { getMirrorStats } from './core/desktopBoards';
 import { formatBoardWeight } from './core/boardSize';
 import { boardHadRemoteCollaborators } from './core/compactGuard';
-import { readPrefs, writePrefs, onPrefsChange } from './core/prefs';
-import { onSettingsChange, settings } from './core/settings';
+import { readPrefs, onPrefsChange, readBoardPaper, writeBoardPaper } from './core/prefs';
+import { onSettingsChange, settings, setActiveToolBoard } from './core/settings';
 import { getBoard, saveBoardLocally, isBoardPersistedLocally, isOwnBoard, boardUrl, recordBoardVisit, boardKind, setBoardKind } from './core/boards';
 import { cloneBoard } from './core/boardClone';
 import { exportBoardFile, importBoardFile, importErrorI18nKey } from './core/boardShare';
@@ -316,7 +317,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const [eraser, setEraser] = useState({ ...settings.eraser });
   const [stamp, setStamp] = useState({ ...settings.stamp });
   const [bg, setBg] = useState(() => viewPaperBg());
-  const [gridOn, setGridOn] = useState(metaGrid());
+  const [gridOn, setGridOn] = useState(viewGridOn());
   const [cropActive, setCropActive] = useState(false);
   const [canCrop, setCanCrop] = useState(false);
   const [sync, setSync] = useState<SyncStatus>({ online: false, users: 0, enabled: true });
@@ -360,27 +361,35 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   const zoomOverflowRef = useRef<HTMLSpanElement | null>(null);
   const zoomCollapsedRef = useRef(false);
   const syncWasOnline = useRef(false);
+  /** Last seen per-board-look flag, to seed this board's paper on enable. */
+  const prevPerBoardLookRef = useRef<boolean>(readPrefs().perBoardLook);
   useEffect(() => {
-    if (!isPdfBoard) return;
-    // A PDF document is always on white paper for this client. The synced
-    // board meta is untouched — leaving restores the previous paper, so
-    // endless boards never notice the detour.
-    let prev: string | null = null;
-    try {
-      prev = readPrefs().paperBg;
-    } catch {
-      prev = null;
-    }
-    writePrefs({ paperBg: '#ffffff' });
-    setBg('#ffffff');
-    return () => {
-      try {
-        writePrefs({ paperBg: prev });
-      } catch {
-        /* ignore */
-      }
-    };
+    // Paper follows the board (per-board look) and documents are white —
+    // resolved in viewPaperBg, never by writing the global pref, so going
+    // PDF → board can no longer leave the board painted white.
+    setBg(viewPaperBg());
   }, [boardId, isPdfBoard]);
+
+  // Per-board look toggle: activate/deactivate this board's tool snapshot,
+  // and freeze the current effective paper as the board's own on enable.
+  useEffect(() => {
+    return onPrefsChange((p) => {
+      const was = prevPerBoardLookRef.current;
+      prevPerBoardLookRef.current = p.perBoardLook;
+      if (p.perBoardLook) {
+        if (!was && !readBoardPaper(boardId)) {
+          try {
+            writeBoardPaper(boardId, viewPaperBg());
+          } catch {
+            /* ignore */
+          }
+        }
+        setActiveToolBoard(boardId);
+      } else {
+        setActiveToolBoard(null);
+      }
+    });
+  }, [boardId]);
 
   // Late peer sync can reveal a PDF after mount (guests): flip doc mode then.
   useEffect(() => {
@@ -396,6 +405,8 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     setHostOffline(false);
     setUiHidden(false);
     setPdfTextSelect(false);
+    setBg(viewPaperBg());
+    setGridOn(viewGridOn());
     setZoomMenuOpen(false);
     recordBoardVisit(boardId);
   }, [boardId]);
@@ -750,6 +761,16 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
   useEffect(() => {
     // Re-init if leaveBoard nulled the id (Strict Mode remount / HMR).
     initBoard(boardId);
+    // Per-board look: swap in this board's tool snapshot (or seed it from
+    // the current set), then hand the board its own paper/grid values.
+    setActiveToolBoard(readPrefs().perBoardLook ? boardId : null);
+    setPen({ ...settings.pen });
+    setShape({ ...settings.shape });
+    setText({ ...settings.text });
+    setEraser({ ...settings.eraser });
+    setStamp({ ...settings.stamp });
+    setBg(viewPaperBg());
+    setGridOn(viewGridOn());
     // Desktop: a board owns the full window; leaving restores it (unmount
     // cleanup below — separate effect so board-to-board hops don't flicker).
     desktopWindowBoard(true);
@@ -898,9 +919,10 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
     };
     const onSynced = () => setSaved(true);
     const onMeta = () => {
-      // Paper is local once chosen; until then follow synced meta.
-      if (readPrefs().paperBg == null) setBg(metaBg());
-      setGridOn(metaGrid());
+      // Paper/grid resolve per board (own entry → PDF white → global → meta),
+      // so following synced meta here can never paint a neighbour's board.
+      setBg(viewPaperBg());
+      setGridOn(viewGridOn());
       // The synced kind is how guests learn this is a document.
       const kindPdf = metaKind() === 'pdf';
       setRemotePdf(kindPdf);
@@ -1042,6 +1064,7 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
       offSync();
       engine.destroy();
       engineRef.current = null;
+      setActiveToolBoard(null);
       pauseBoardView();
     };
   }, [boardId]);
@@ -1903,12 +1926,15 @@ export default function App({ boardId, onBack }: { boardId: string; onBack: () =
         onBg={(value) => {
           const wasOrbit = isOrbitPaper(bg);
           const nextOrbit = isOrbitPaper(value);
-          writePrefs({ paperBg: value });
+          writeViewPaperBg(value);
           setBg(value);
           if (nextOrbit && !wasOrbit) applyOrbitToolDefaults();
           else if (!nextOrbit && wasOrbit) restoreOrbitToolDefaults();
         }}
-        onGrid={(on) => setMeta({ grid: on })}
+        onGrid={(on) => {
+          writeViewGrid(on);
+          setGridOn(on);
+        }}
         focusSection={settingsFocus}
         onCompactNow={iOwnBoard() ? () => void runCompactBoard() : null}
         onClose={() => {

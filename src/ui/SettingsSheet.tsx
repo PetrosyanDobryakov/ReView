@@ -929,6 +929,27 @@ export function SettingsSheet({
                   </button>
                   <button
                     type="button"
+                    className={`sheet-switch${prefs.perBoardLook ? ' on' : ''}`}
+                    role="switch"
+                    aria-checked={prefs.perBoardLook}
+                    onClick={() => {
+                      const next = !prefs.perBoardLook;
+                      patchPrefs({ perBoardLook: next });
+                      // Off: freeze the current look into the global paper so
+                      // nothing jumps. On: App seeds this board's own paper.
+                      if (!next) onBg(bg);
+                    }}
+                  >
+                    <span>{t(locale, 'perBoardLook')}</span>
+                    <span className="switch" aria-hidden="true">
+                      <span className="switch-thumb" />
+                    </span>
+                  </button>
+                  <p className="sheet-hint">
+                    <SwapText text={t(locale, 'perBoardLookHint')} />
+                  </p>
+                  <button
+                    type="button"
                     className={`sheet-switch${prefs.adaptInkToPaper ? ' on' : ''}`}
                     role="switch"
                     aria-checked={prefs.adaptInkToPaper}

@@ -1,4 +1,5 @@
-import { readPrefs } from './prefs';
+import { readPrefs, clearBoardLook } from './prefs';
+import { clearBoardToolSettings } from './settings';
 import { deleteBoardDatabase } from './boardSize';
 import { readLocale } from './locale';
 import { t } from '../ui/i18n';
@@ -277,6 +278,8 @@ export function deleteBoard(id: string): void {
   try {
     localStorage.removeItem(`review-page-${id}`);
   } catch {}
+  clearBoardLook(id);
+  clearBoardToolSettings(id);
 }
 
 export async function deleteBoardData(id: string): Promise<boolean> {

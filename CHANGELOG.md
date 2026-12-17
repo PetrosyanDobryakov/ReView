@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+## 0.17.64
+
+### Separate look per board (paper, grid and brushes)
+
+- New switch in Customize → Board: paper, grid and tool settings (pen
+  color/size/style, shape, text, eraser, stamp) are remembered per board
+  on this device. Toolbelt layout order stays global, as before.
+- PDF white is now decided in `viewPaperBg` instead of writing the global
+  paper pref and restoring it on exit — the leak that painted normal
+  boards white after a document is gone. Resolution: this board's own
+  paper → white for PDFs → global pref → synced meta. Boards without an
+  entry keep today's look until you pick a paper there; tool sets seed
+  from the current set on first visit, then diverge. Turning the switch
+  off freezes the current look into the global paper.
+- Deleting a board also drops its per-board look entries.
+
 ## 0.17.63
 
 ### Paper stops eating selection, drags stay on the sheet

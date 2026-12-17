@@ -25,6 +25,13 @@ export interface AppPrefs {
    * can use different papers on the same board.
    */
   paperBg: string | null;
+  /**
+   * When true (default), paper, grid and tool settings are remembered per
+   * board on this device (PDFs stay white without painting normal boards
+   * white). When false, one global paper/tools set is shared everywhere.
+   * Toolbelt layout order stays global either way.
+   */
+  perBoardLook: boolean;
   /** Snap neat freehand strokes to rect / ellipse / line / arrow. */
   recognizeShapes: boolean;
   /**
@@ -82,6 +89,7 @@ const DEFAULTS: AppPrefs = {
   uiScale: 1,
   toolHoverAnim: true,
   paperBg: null,
+  perBoardLook: true,
   recognizeShapes: false,
   rotateSnap: true,
   rotateHandleTop: false,
@@ -196,6 +204,8 @@ function parsePrefs(raw: unknown): AppPrefs {
     uiScale: typeof parsed.uiScale === 'number' ? clampUiScale(parsed.uiScale) : DEFAULTS.uiScale,
     toolHoverAnim: typeof parsed.toolHoverAnim === 'boolean' ? parsed.toolHoverAnim : DEFAULTS.toolHoverAnim,
     paperBg: typeof parsed.paperBg === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.paperBg) ? parsed.paperBg : null,
+    perBoardLook:
+      typeof parsed.perBoardLook === 'boolean' ? parsed.perBoardLook : DEFAULTS.perBoardLook,
     recognizeShapes:
       typeof parsed.recognizeShapes === 'boolean' ? parsed.recognizeShapes : DEFAULTS.recognizeShapes,
     rotateSnap: typeof parsed.rotateSnap === 'boolean' ? parsed.rotateSnap : DEFAULTS.rotateSnap,
@@ -272,6 +282,7 @@ export function writePrefs(patch: Partial<AppPrefs>): AppPrefs {
     'uiScale',
     'toolHoverAnim',
     'paperBg',
+    'perBoardLook',
     'recognizeShapes',
     'rotateSnap',
     'rotateHandleTop',
@@ -287,6 +298,82 @@ export function writePrefs(patch: Partial<AppPrefs>): AppPrefs {
   }
   emit();
   return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-board look (paper + grid), local to this device.               */
+/* Absence of an entry means "fall back to global prefs / synced meta", */
+/* so boards keep today's look until the user picks something there.   */
+/* ------------------------------------------------------------------ */
+
+const BOARD_PAPER_PREFIX = 'review-board-paper-';
+const BOARD_GRID_PREFIX = 'review-board-grid-';
+const boardPaperCache = new Map<string, string | null>();
+const boardGridCache = new Map<string, boolean | null>();
+
+export function readBoardPaper(boardId: string): string | null {
+  if (!boardId) return null;
+  if (boardPaperCache.has(boardId)) return boardPaperCache.get(boardId) ?? null;
+  let v: string | null = null;
+  try {
+    const raw = localStorage.getItem(BOARD_PAPER_PREFIX + boardId);
+    if (raw && /^#[0-9a-fA-F]{6}$/.test(raw)) v = raw;
+  } catch {
+    /* ignore */
+  }
+  boardPaperCache.set(boardId, v);
+  return v;
+}
+
+export function writeBoardPaper(boardId: string, value: string | null): void {
+  if (!boardId) return;
+  const v = value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : null;
+  boardPaperCache.set(boardId, v);
+  try {
+    if (v) localStorage.setItem(BOARD_PAPER_PREFIX + boardId, v);
+    else localStorage.removeItem(BOARD_PAPER_PREFIX + boardId);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readBoardGrid(boardId: string): boolean | null {
+  if (!boardId) return null;
+  if (boardGridCache.has(boardId)) return boardGridCache.get(boardId) ?? null;
+  let v: boolean | null = null;
+  try {
+    const raw = localStorage.getItem(BOARD_GRID_PREFIX + boardId);
+    if (raw === '1') v = true;
+    else if (raw === '0') v = false;
+  } catch {
+    /* ignore */
+  }
+  boardGridCache.set(boardId, v);
+  return v;
+}
+
+export function writeBoardGrid(boardId: string, value: boolean | null): void {
+  if (!boardId) return;
+  boardGridCache.set(boardId, value);
+  try {
+    if (value === null) localStorage.removeItem(BOARD_GRID_PREFIX + boardId);
+    else localStorage.setItem(BOARD_GRID_PREFIX + boardId, value ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Drop every per-board look entry (board deleted from Home). */
+export function clearBoardLook(boardId: string): void {
+  if (!boardId) return;
+  boardPaperCache.delete(boardId);
+  boardGridCache.delete(boardId);
+  try {
+    localStorage.removeItem(BOARD_PAPER_PREFIX + boardId);
+    localStorage.removeItem(BOARD_GRID_PREFIX + boardId);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function onPrefsChange(cb: Listener): () => void {

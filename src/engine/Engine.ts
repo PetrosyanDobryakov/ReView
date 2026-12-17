@@ -6807,7 +6807,7 @@ export class Engine {
     }
     // Grid stays optional via meta — Orbit paper swaps lines for a dot lattice.
     // Document mode never shows the grid: the sheet is the whole world.
-    if (store.metaGrid() && !docClip) {
+    if (store.viewGridOn() && !docClip) {
       if (orbitPaper) this.drawOrbitGrid(ctx);
       else this.drawGrid(ctx, theme.grid);
     }
